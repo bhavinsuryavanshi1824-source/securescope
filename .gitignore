@@ -1,0 +1,51 @@
+﻿# Python virtual environment
+.venv/
+venv/
+env/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Node dependencies and build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# SecureScope local database and migration artifacts
+SECURESCOPE_DB
+*.db.*
+*.sqlite.*
+*.backup*
+
+# Temporary development artifacts
+scratch/
+pytest_out*.txt
+build*.txt
+
+# Test and build output logs
+build*.txt
+pytest_out*.txt
+t*.txt
+
+# Local scratch and temporary files
+scratch/

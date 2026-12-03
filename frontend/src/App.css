@@ -1,0 +1,67 @@
+/* src/App.css */
+:root {
+  --bg-primary: #0b1020;
+  --bg-panel: #121a2c;
+  --border: #27344c;
+  --text: #edf2ff;
+  --muted: #9aa9c4;
+  --accent: #7c9cff;
+  --error: #ff9999;
+  --success: #78dfb1;
+}
+body {
+  margin: 0;
+  font-family: Inter, system-ui, sans-serif;
+  background: var(--bg-primary);
+  color: var(--text);
+}
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 15px;
+  background: #202d47;
+  color: var(--text);
+}
+input {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px;
+  color: var(--text);
+}
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+}
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  width: 200px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  height: 100vh;
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+.nav a {
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 600;
+}
+.nav a.active {
+  color: var(--accent);
+}
+.main-content {
+  margin-left: 220px;
+  padding: 28px 18px 50px;
+}
+@media (max-width: 768px) {
+  .nav { display: none; }
+  .main-content { margin-left: 0; }
+}

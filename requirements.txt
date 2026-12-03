@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+pytest
+httpx
+reportlab
+passlib[bcrypt]
+python-jose
+supabase
