@@ -51,7 +51,7 @@ a production host changes its configuration and **needs approval**.
 | `LEON_API_BASE_URL` | yes, for Leon | Base address of the OpenAI-compatible API, without `/chat/completions`. Must start with `http://` or `https://`. |
 | `LEON_MODEL` | yes, for Leon | Model id the provider should use. Take it from the provider's current model list; do not copy an old name. |
 | `LEON_API_KEY` | for a hosted provider | Sent as `Authorization: Bearer …`. Leave unset for a local model that needs none. Keep it in the host's secret store and never commit it. |
-| `LEON_PROVIDER_LABEL` | no | Name shown to users, for example `Google Gemini`. Without it users see `Hosted provider` or `Local model`, and the provider's address is not shown. |
+| `LEON_PROVIDER_LABEL` | no | Name shown to users. Without it users see `Google Gemini` for Google's Gemini API, `Local model` for a local address or `Hosted provider` otherwise. The provider's address is never shown. |
 | `LEON_EXTERNAL` | no | `1` or `true` when data sent to the provider leaves the deployment, `0` or `false` when it does not. By default a local address counts as inside and anything else as outside. |
 | `LEON_TIMEOUT_SECONDS` | no | Seconds allowed for one provider call. Default 30, clamped to 1–100. |
 | `LEON_MAX_OUTPUT_TOKENS` | no | Tokens the model may generate for one answer. Default 4096, clamped to 100–8192. Gemini models think before they answer and the thinking tokens count towards this limit. |
@@ -63,19 +63,51 @@ a production host changes its configuration and **needs approval**.
 
 **Google Gemini.** The OpenAI-compatible address is
 `https://generativelanguage.googleapis.com/v1beta/openai/`, with the API key sent
-as a bearer token. On 2026-12-04 Google's documented stable Flash model was
-`gemini-3.8-flash`; confirm the name and its free-tier eligibility in Google's
-model list before deploying, because model names change. Google's compatibility
-layer is documented as beta and ignores parameters it does not support. With a
-free-tier key Google may use prompts and responses to improve its products and
-have people review them: Settings → Privacy and the Leon AI page say so next to
-the data-sharing switch, and sharing is off until the user turns it on.
+as a bearer token. SecureScope does not choose or hardcode a model. Before you
+set `LEON_MODEL`, look the model id up in Google's official model list
+(https://ai.google.dev/gemini-api/docs/models) and on that model's own page, and
+confirm that it is still listed and that its free or paid tier suits the
+deployment. Checked on 2026-12-04: `gemini-3.8-flash` was listed as a stable
+model with no announced shutdown date; Google's pages describe it as a
+previous-generation Flash model and point new projects to `gemini-4-hydrogen`
+or `gemini-3.5-flash-lite`, which are on the free and paid API tiers. A listing
+can change at any time, so verify it again when you configure the deployment.
+No request has been sent to Google from this project.
+
+Google's compatibility layer is documented as beta and silently ignores
+parameters it does not support. The adapter sends `model`, `messages` (system,
+user and assistant roles), `temperature`, `max_tokens` and `stream: false`.
+Google's Gemini API page does not list `temperature` and `max_tokens`; Google's
+Chat Completions documentation for Gemini models does. If the provider ignored
+`max_tokens`, the output limit would not be enforced. With a free-tier key
+Google may use prompts and responses to improve its products and have people
+review them: Settings → Privacy and the Leon AI page say so next to the two
+sharing switches.
+
+**Privacy controls.** Leon makes no request to the provider until the signed-in
+user allows it. The user allows two separate things, each with its own switch on
+the Leon page and under Settings → Privacy. Both are off until the user turns
+one on, and turning one on never turns the other on.
+
+| Choice | Route | What it allows | Without it |
+|---|---|---|---|
+| Send my chat messages and conversation history to the AI provider | `PUT /api/leon/consent/chat` | Each request sends Leon's instructions, the question and the recent conversation (at most `LEON_MAX_HISTORY_MESSAGES` earlier messages) to the provider. | `POST /api/leon/chat` answers `403`; nothing is sent, read or stored. |
+| Share my SecureScope scan and project data with the AI provider | `PUT /api/leon/consent/data` | When a question is about the user's data, a summary of at most `LEON_MAX_CONTEXT_CHARS` characters of recent scans, findings, jobs and projects is sent with it. | The question is sent without any SecureScope data, and the answer says so. |
+
+The page names the provider, says whether it runs outside the deployment and
+links the provider's terms before the first request can be made. Only an
+explicit change from the user for that purpose writes a choice: asking a
+question, clearing the conversation, another user's choices and a busy server
+dropping old conversations leave both as they are. The choices are kept in
+memory, so an API restart turns both off again; the page says so. A change that
+could not be saved leaves the switch as the server has it. The API never sends
+the caller's access token, email address or account details to the provider.
 
 For a hosted provider, allow outbound HTTPS from the API host to the provider's
 address. Keep the API on a single process: each Leon conversation is kept in
-memory (the last 100 messages per user, the least recently active of 1000 users
-being forgotten) and is lost when the API restarts, and it is not shared
-between processes. Leon adds no table to the database.
+memory (the last 100 messages per user; the conversation of the least recently
+active of 1000 users is dropped) and is lost when the API restarts, and it is
+not shared between processes. Leon adds no table to the database.
 
 ### Frontend (build time)
 
@@ -483,11 +515,12 @@ active count.
 
 ## 11. Recovering this release candidate
 
-Nothing is committed. The release candidate is the working tree on branch
-`arena/e57bb86c-securescope`, based on `4eca8d5`: 35 modified tracked files and
-62 untracked files, this guide included. The last committed state is `4eca8d5`;
-the state before the redesign is the annotated tag
-`checkpoint/pre-glass-redesign-20261204` (commit `897e0bf`).
+The release candidate is committed on branch `arena/e57bb86c-securescope`.
+`83058e1` holds the backend-availability work, `8e2a031` the profile menu,
+Settings and Leon AI, and one follow-up commit on top of them corrects the Leon
+sharing choices and this guide. `main` is at `4eca8d5` and was not changed; the
+annotated tag `v1.6.0-rc.1` is on `e3a48e7`. The two newest commits were not
+pushed: they exist in the working copy only.
 
-To make the candidate recoverable, review `git status`, commit the working tree on
-the branch and tag the commit. No commit, tag or push was made for this release.
+To recover or deploy the candidate, check out the branch, review `git log` and
+`git status`, and tag the commit you are deploying.

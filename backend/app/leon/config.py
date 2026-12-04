@@ -137,10 +137,17 @@ def load_config(env: Mapping[str, str] | None = None) -> LeonConfig:
     external = override if override is not None else host not in _LOCAL_HOSTS
 
     # What the user is shown. The host is not named unless the operator sets a
-    # label, so the provider's address does not appear in the interface.
+    # label, so the provider's address does not appear in the interface. The
+    # Gemini API is named by default, so the disclosure shown before anything
+    # is sent says who receives it without the operator having to set a label.
     label = _text(env, "LEON_PROVIDER_LABEL")
     if not label and valid:
-        label = "Local model" if host in _LOCAL_HOSTS else "Hosted provider"
+        if host in _LOCAL_HOSTS:
+            label = "Local model"
+        elif host in _GEMINI_HOSTS:
+            label = "Google Gemini"
+        else:
+            label = "Hosted provider"
 
     return LeonConfig(
         api_base_url=base_url,

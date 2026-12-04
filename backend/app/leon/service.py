@@ -1,9 +1,19 @@
 """The Leon conversation service.
 
-It turns one question into one answer: it validates the message, screens it,
-decides whether the question needs the user's SecureScope data, retrieves a
-bounded summary of that data when the user has allowed it, calls the provider
-and records the exchange.
+It turns one question into one answer: it checks what the user allows,
+validates the message, screens it, decides whether the question needs the
+user's SecureScope data, retrieves a bounded summary of that data when the
+user has allowed it, calls the provider and records the exchange.
+
+The user allows two separate things, and both are off until they choose:
+
+``chat``
+    their messages and the recent conversation may be sent to the provider.
+    Without it this function returns before anything is read, sent or stored,
+    so no provider request is made.
+``data``
+    a bounded summary of their SecureScope data may be sent with a question
+    that is about that data.
 
 The evidence label returned with every answer says what it was based on:
 ``securescope`` (the user's data), ``general`` (no data was needed),
@@ -29,6 +39,17 @@ logger = logging.getLogger(__name__)
 
 # A stored message is shortened to this before it is sent to the provider.
 MAX_HISTORY_CHARS = 2000
+
+# What the API answers when the user has not allowed their messages to be sent
+# to the provider. The interface has its own wording for the same situation.
+CHAT_CONSENT_MESSAGE = (
+    "Leon did not send your message to the AI provider. Turn on "
+    '"Send my chat messages and conversation history to the AI provider" first.'
+)
+
+
+class ChatConsentRequired(Exception):
+    """The user has not allowed their messages to be sent to the provider."""
 
 SYSTEM_PROMPT = """You are Leon, the cybersecurity and networking assistant built into SecureScope AI.
 
@@ -119,7 +140,16 @@ def reply(
 
     ``user_id`` is the subject of the verified access token and ``token`` is
     that token, so the data read for the answer is the caller's own.
+
+    Raises :class:`ChatConsentRequired` when the user has not allowed their
+    messages to be sent to the provider. This is the last gate before
+    anything leaves the API: no provider request is made, no SecureScope data
+    is read and nothing is stored.
     """
+    consent = store.consent(user_id)
+    if not consent.chat:
+        raise ChatConsentRequired(CHAT_CONSENT_MESSAGE)
+
     message = safety.clean_message(raw_message, config.max_message_chars)
 
     # Requests Leon must not pass on to a model are answered here, without a
@@ -136,9 +166,8 @@ def reply(
     ]
 
     wants_data = mentions_securescope_data(message)
-    consent = store.consent(user_id)
     data: leon_context.LeonContext | None = None
-    if wants_data and consent:
+    if wants_data and consent.data:
         try:
             data = leon_context.build_context(user_id, token, message, config.max_context_chars)
         except SupabaseError as exc:
@@ -154,7 +183,7 @@ def reply(
         evidence = "general"
     elif data is not None:
         evidence = "securescope"
-    elif not consent:
+    elif not consent.data:
         evidence = "no_consent"
     else:
         evidence = "unavailable"

@@ -2,14 +2,15 @@ import { useId } from "react";
 
 import { ExternalLink } from "lucide-react";
 
-import type { LeonStatus } from "../leon";
+import type { LeonConsentPurpose, LeonStatus } from "../leon";
 
 // Google's terms for the Gemini API, read on 4 December 2026.
 const GEMINI_TERMS_URL = "https://ai.google.dev/gemini-api/terms";
 
-// The data-sharing switch for Leon AI, shown on the Leon page and under
-// Settings → Privacy. The switch is off until the user turns it on, and
-// Leon reads no SecureScope data while it is off.
+// The two sharing choices for Leon AI, shown on the Leon page and under
+// Settings → Privacy. Both are off until the user turns one on, and turning
+// one on never turns the other on. What is sent, to whom and for what is
+// stated here, before the first request can be made.
 export function LeonConsent({
   status,
   busy,
@@ -17,30 +18,71 @@ export function LeonConsent({
 }: {
   status: LeonStatus;
   busy: boolean;
-  onChange: (next: boolean) => void;
+  onChange: (purpose: LeonConsentPurpose, next: boolean) => void;
 }) {
-  const id = useId();
+  const chatId = useId();
+  const dataId = useId();
   const provider = status.provider ?? "the AI provider";
+  const where = status.external ? "outside this deployment" : "on the API host";
+  // Stated when the server reports them, and left out when it does not, so
+  // the page never shows a missing number.
+  const { max_history_messages: history, max_context_chars: contextChars } = status.limits;
+  const historyText =
+    typeof history === "number"
+      ? ` and up to ${history} earlier messages of this conversation`
+      : " and the earlier messages of this conversation";
+  const sizeText = typeof contextChars === "number" ? ` (at most ${contextChars} characters)` : "";
+
   return (
     <div className="leon-consent">
-      <label className="leon-consent__toggle" htmlFor={id}>
-        <input
-          id={id}
-          type="checkbox"
-          checked={status.consent}
-          disabled={busy}
-          onChange={(event) => onChange(event.target.checked)}
-        />
-        <span>Share my SecureScope scan data with the AI provider</span>
-      </label>
+      <p className="leon-consent__intro">
+        Leon answers with <strong>{provider}</strong>, an AI model that runs {where}. It is used
+        only to generate Leon&apos;s replies. Nothing is sent to it until you allow it below. The
+        two choices are separate: turning one on does not turn the other on.
+      </p>
+
+      <div className="leon-consent__choice">
+        <label className="leon-consent__toggle" htmlFor={chatId}>
+          <input
+            id={chatId}
+            type="checkbox"
+            checked={status.consent.chat}
+            disabled={busy}
+            onChange={(event) => onChange("chat", event.target.checked)}
+          />
+          <span>Send my chat messages and conversation history to the AI provider</span>
+        </label>
+        <p className="hint">
+          On: each request sends Leon&apos;s instructions, your question{historyText} to {provider}{" "}
+          so it can answer. Off: nothing is sent to {provider}, so Leon cannot answer, and a
+          question you type is neither sent nor saved. SecureScope never sends your access token,
+          email address or account details.
+        </p>
+      </div>
+
+      <div className="leon-consent__choice">
+        <label className="leon-consent__toggle" htmlFor={dataId}>
+          <input
+            id={dataId}
+            type="checkbox"
+            checked={status.consent.data}
+            disabled={busy}
+            onChange={(event) => onChange("data", event.target.checked)}
+          />
+          <span>Share my SecureScope scan and project data with the AI provider</span>
+        </label>
+        <p className="hint">
+          On: when a question is about your data, a short summary of your recent scans,
+          findings, jobs and projects{sizeText} is sent with the question. Off: Leon answers from
+          general knowledge only and cannot see your scans, findings, jobs or projects. Your
+          complete scan history is never sent. This choice only has an effect while message
+          sending is on.
+        </p>
+      </div>
+
       <p className="hint">
-        When this is on, a question about your scans sends a short summary of your recent scans,
-        findings, jobs and projects to {provider}
-        {status.external
-          ? ", which is outside this deployment."
-          : ", which runs on the API host."}{" "}
-        Your complete scan history and your access token are never sent. When it is off, Leon
-        answers from general knowledge only and cannot see your data.
+        The API keeps these choices while it runs. After an API restart both are off again, and
+        nothing is sent until you turn them on.
       </p>
     </div>
   );
@@ -61,7 +103,7 @@ export function LeonDataUseNotice({
     return (
       <p className="hint">
         SecureScope cannot confirm how {provider} handles the data it receives. Read the
-        provider's terms before you share scan data.
+        provider&apos;s terms before you send messages or share scan data.
       </p>
     );
   }
@@ -90,9 +132,9 @@ export function LeonDataUseNotice({
             The same terms say that human reviewers may read, annotate and process that input and
             output, that Google disconnects it from your Google account, API key and Cloud project
             before reviewers see it, and that you should not submit sensitive, confidential or
-            personal information to unpaid services. A scan summary can contain host names,
-            addresses, ports and finding details, so only turn sharing on for data you are allowed
-            to send.
+            personal information to unpaid services. Your questions, this conversation and a scan
+            summary can contain host names, addresses, ports and finding details, so only turn
+            these choices on for data you are allowed to send.
           </p>
           <p>
             With a paid-tier key, Google says prompts and responses are not used to improve its

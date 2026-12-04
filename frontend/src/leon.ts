@@ -1,4 +1,4 @@
-import { apiRequest } from "./api";
+import { ApiError, apiRequest } from "./api";
 
 // What an answer was based on:
 //   securescope  the user's own SecureScope data
@@ -25,6 +25,15 @@ export type LeonMessage = {
   truncated: boolean;
 };
 
+// The two things a user can allow, each on its own. Both are off until the
+// user turns one on, and turning one on never turns the other on.
+//   chat  the user's messages and the recent conversation may be sent to the
+//         AI provider. Without it the API makes no provider request.
+//   data  a short summary of the user's SecureScope data may be sent with a
+//         question that is about that data.
+export type LeonConsentPurpose = "chat" | "data";
+export type LeonConsentState = { chat: boolean; data: boolean };
+
 export type LeonStatus = {
   configured: boolean;
   setup_message: string | null;
@@ -34,10 +43,12 @@ export type LeonStatus = {
   external: boolean;
   // Which provider's data-handling terms the interface can describe.
   provider_terms: "gemini" | null;
-  consent: boolean;
+  consent: LeonConsentState;
   limits: {
     max_message_chars: number;
     max_history_messages: number;
+    // How much SecureScope data may be sent with one question.
+    max_context_chars: number;
     requests_per_minute: number;
     // How long the provider call may take on the server.
     timeout_seconds: number;
@@ -52,6 +63,19 @@ export type LeonReply = {
   truncated: boolean;
 };
 
+// The API refuses a question with 403 when the user has not allowed their
+// messages to be sent to the provider. Nothing was sent and nothing was
+// saved, so the question is still in the box.
+export const CONSENT_REQUIRED_TEXT =
+  "Leon did not send your question to the AI provider. Turn on “Send my chat messages and conversation history to the AI provider” first. Your question is still in the box.";
+
+export class LeonConsentRequired extends Error {
+  constructor() {
+    super(CONSENT_REQUIRED_TEXT);
+    this.name = "LeonConsentRequired";
+  }
+}
+
 // The Leon routes sit under /api, which is already forwarded to the API.
 export const getLeonStatus = (token: string | null) =>
   apiRequest<LeonStatus>(token, "/api/leon/status");
@@ -62,22 +86,35 @@ export const getLeonConversation = (token: string | null) =>
 // `timeoutMs` is how long the browser waits. The caller passes the provider
 // timeout plus a margin, so the API's own answer (including "the provider did
 // not answer") reaches the user instead of the browser giving up first.
-export const askLeon = (token: string | null, message: string, timeoutMs: number) =>
-  apiRequest<LeonReply>(
-    token,
-    "/api/leon/chat",
-    {
-      method: "POST",
-      body: JSON.stringify({ message }),
-    },
-    { timeoutMs },
-  );
+export const askLeon = async (token: string | null, message: string, timeoutMs: number) => {
+  try {
+    return await apiRequest<LeonReply>(
+      token,
+      "/api/leon/chat",
+      {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      },
+      { timeoutMs },
+    );
+  } catch (error) {
+    // On this route 403 means only one thing: message sending is not allowed.
+    if (error instanceof ApiError && error.status === 403) throw new LeonConsentRequired();
+    throw error;
+  }
+};
 
 export const clearLeonConversation = (token: string | null) =>
   apiRequest<void>(token, "/api/leon/conversation", { method: "DELETE" });
 
-export const setLeonConsent = (token: string | null, consent: boolean) =>
-  apiRequest<{ consent: boolean }>(token, "/api/leon/consent", {
+// Changes one purpose. The answer carries both flags, so the interface shows
+// what the server holds and cannot drift from it.
+export const setLeonConsent = (
+  token: string | null,
+  purpose: LeonConsentPurpose,
+  consent: boolean,
+) =>
+  apiRequest<LeonConsentState>(token, `/api/leon/consent/${purpose}`, {
     method: "PUT",
     body: JSON.stringify({ consent }),
   });

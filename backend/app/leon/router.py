@@ -5,6 +5,16 @@ Supabase access token, and the user id is the subject of that verified token.
 No route accepts a user id from the client, and no route uses the service-role
 key. ``/api`` is already forwarded to the API in development and production,
 so no new proxy rule is needed.
+
+The user allows two separate things, each with its own route, and both are off
+until the user turns one on:
+
+``PUT /consent/chat``
+    their messages and the recent conversation may be sent to the provider.
+    ``POST /chat`` answers ``403`` and makes no provider request without it.
+``PUT /consent/data``
+    a bounded summary of their SecureScope data may be sent with a question
+    that is about that data.
 """
 
 from __future__ import annotations
@@ -19,7 +29,7 @@ from backend.app.auth import get_current_user
 from . import limits, safety, service
 from .config import load_config
 from .providers import ProviderError, ProviderRateLimited, build_provider
-from .store import store
+from .store import CONSENT_PURPOSES, store
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +45,8 @@ class ChatRequest(BaseModel):
 
 
 class ConsentRequest(BaseModel):
+    # One purpose per request, named by the route. A body cannot name a
+    # purpose, so one choice can never change the other.
     model_config = ConfigDict(extra="forbid")
 
     consent: bool
@@ -56,10 +68,14 @@ def leon_status(current_user: dict = Depends(get_current_user)):
         # Which provider's data-handling terms the interface can describe
         # ("gemini" or null). Never the provider's address or key.
         "provider_terms": config.provider_terms if config.configured else None,
-        "consent": store.consent(current_user["id"]),
+        # The two choices, each on its own. Both are off until the user turns
+        # one on.
+        "consent": store.consent(current_user["id"]).as_dict(),
         "limits": {
             "max_message_chars": config.max_message_chars,
             "max_history_messages": config.max_history_messages,
+            # How much SecureScope data may be sent with one question.
+            "max_context_chars": config.max_context_chars,
             "requests_per_minute": config.rate_limit,
             # How long the provider call may take, so the browser can wait
             # long enough to hear the API's own answer.
@@ -76,15 +92,22 @@ def leon_conversation(current_user: dict = Depends(get_current_user)):
 
 @router.delete("/conversation", status_code=204)
 def leon_clear_conversation(current_user: dict = Depends(get_current_user)):
-    """Forget the caller's conversation. Consent is not changed."""
+    """Forget the caller's conversation. Neither consent flag is changed."""
     store.clear(current_user["id"])
     return None
 
 
-@router.put("/consent")
-def leon_consent(body: ConsentRequest, current_user: dict = Depends(get_current_user)):
-    """Allow or stop sharing the caller's SecureScope data with the AI provider."""
-    return {"consent": store.set_consent(current_user["id"], body.consent)}
+@router.put("/consent/{purpose}")
+def leon_consent(
+    purpose: str, body: ConsentRequest, current_user: dict = Depends(get_current_user)
+):
+    """Allow or stop one purpose for the caller. The other purpose is untouched.
+
+    Returns both flags, so the interface shows what the server now holds.
+    """
+    if purpose not in CONSENT_PURPOSES:
+        raise HTTPException(status_code=404, detail="There is no such consent purpose.")
+    return store.set_consent(current_user["id"], purpose, body.consent).as_dict()
 
 
 @router.post("/chat")
@@ -93,6 +116,11 @@ def leon_chat(body: ChatRequest, current_user: dict = Depends(get_current_user))
     config = load_config()
     if not config.configured:
         raise HTTPException(status_code=503, detail=config.setup_message)
+
+    # Without the user's permission to send their messages, nothing is sent,
+    # read or stored. The request does not count towards the rate limit.
+    if not store.consent(current_user["id"]).chat:
+        raise HTTPException(status_code=403, detail=service.CHAT_CONSENT_MESSAGE)
 
     try:
         limits.check_rate_limit(
@@ -117,6 +145,9 @@ def leon_chat(body: ChatRequest, current_user: dict = Depends(get_current_user))
             provider=build_provider(config),
             store=store,
         )
+    except service.ChatConsentRequired as exc:
+        # The service checks again right before it would call the provider.
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except safety.InvalidMessage as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ProviderRateLimited as exc:

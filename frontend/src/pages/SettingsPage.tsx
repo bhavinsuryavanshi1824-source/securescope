@@ -31,7 +31,12 @@ import { GlassCard } from "../components/GlassCard";
 import { LeonConsent, LeonDataUseNotice } from "../components/LeonConsent";
 import { Reveal } from "../components/Reveal";
 import { UserAvatar } from "../components/UserAvatar";
-import { getLeonStatus, setLeonConsent, type LeonStatus } from "../leon";
+import {
+  getLeonStatus,
+  setLeonConsent,
+  type LeonConsentPurpose,
+  type LeonStatus,
+} from "../leon";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../settings";
 import { supabase, SUPABASE_SETUP_MESSAGE } from "../supabase";
 import { displayDate } from "../theme";
@@ -236,12 +241,14 @@ export function SettingsPage({ section, jump }: { section: SettingsSection | nul
     };
   }, [token]);
 
-  const changeConsent = async (next: boolean) => {
+  // One purpose at a time. The answer carries both flags, so the switches
+  // show what the server holds: one choice never changes the other here.
+  const changeConsent = async (purpose: LeonConsentPurpose, next: boolean) => {
     setConsentBusy(true);
     setConsentNotice(null);
     try {
-      const result = await setLeonConsent(token, next);
-      setLeon((current) => (current ? { ...current, consent: result.consent } : current));
+      const result = await setLeonConsent(token, purpose, next);
+      setLeon((current) => (current ? { ...current, consent: result } : current));
     } catch (error) {
       setConsentNotice({
         tone: "error",
@@ -521,19 +528,21 @@ export function SettingsPage({ section, jump }: { section: SettingsSection | nul
               {leonState === "ready" && leon && leon.configured ? (
                 <>
                   <p className="settings__text">
-                    Leon AI is an optional assistant on the Leon page. When you ask it about your
-                    scans, a short summary of your recent scans, findings, jobs and projects is
-                    sent to {leon.provider ?? "the AI provider"}
+                    Leon AI is an optional assistant on the Leon page. Its answers are generated
+                    by {leon.provider ?? "the AI provider"}
                     {leon.external
                       ? ", which is outside this deployment."
                       : ", which runs on the API host."}{" "}
-                    Leon sends only what the question needs, never your complete scan history and
-                    never your access token.
+                    Nothing is sent to it until you allow it: one choice covers your chat
+                    messages and conversation history, the other covers a short summary of your
+                    SecureScope data. Both are off until you turn them on. Leon sends only what
+                    the question needs, never your complete scan history and never your access
+                    token.
                   </p>
                   <LeonConsent
                     status={leon}
                     busy={consentBusy}
-                    onChange={(next) => void changeConsent(next)}
+                    onChange={(purpose, next) => void changeConsent(purpose, next)}
                   />
                   <LeonDataUseNotice status={leon} />
                   <NoticeLine notice={consentNotice} />

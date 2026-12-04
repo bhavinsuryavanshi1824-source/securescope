@@ -14,7 +14,9 @@ import {
   clearLeonConversation,
   getLeonConversation,
   getLeonStatus,
+  LeonConsentRequired,
   setLeonConsent,
+  type LeonConsentPurpose,
   type LeonEvidence,
   type LeonMessage,
   type LeonStatus,
@@ -145,11 +147,16 @@ export function LeonPage() {
     if (list) list.scrollTop = list.scrollHeight;
   }, [messages, sending]);
 
+  // A question can only be sent while the user allows their messages to go
+  // to the provider. Without that permission the API would refuse it, so the
+  // page does not send one at all.
+  const canSend = status?.configured === true && status.consent.chat;
+
   const send = async (text: string) => {
     const message = text.trim();
     // The ref is checked as well as the state, so two key presses that arrive
     // before the next render cannot send the same message twice.
-    if (!message || sendingRef.current) return;
+    if (!message || sendingRef.current || !canSend) return;
     sendingRef.current = true;
     setSending(true);
     setSendError("");
@@ -162,6 +169,16 @@ export function LeonPage() {
       // The question stays in the box, so it can be sent again as it is.
       setSendError(errorMessage(error, "Leon could not answer. Please try again."));
       setRetryText(message);
+      if (error instanceof LeonConsentRequired) {
+        // The permission was turned off, or lost with an API restart, since
+        // the page was loaded. Show what the server holds now; nothing was
+        // sent and nothing was saved.
+        try {
+          setStatus(await getLeonStatus(token));
+        } catch {
+          // The reason is already shown; the switches keep their last state.
+        }
+      }
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -186,11 +203,13 @@ export function LeonPage() {
     }
   };
 
-  const changeConsent = async (next: boolean) => {
+  // One purpose at a time. The answer carries both flags, so the switches
+  // show what the server holds: one choice never changes the other here.
+  const changeConsent = async (purpose: LeonConsentPurpose, next: boolean) => {
     setConsentBusy(true);
     try {
-      const result = await setLeonConsent(token, next);
-      setStatus((current) => (current ? { ...current, consent: result.consent } : current));
+      const result = await setLeonConsent(token, purpose, next);
+      setStatus((current) => (current ? { ...current, consent: result } : current));
     } catch (error) {
       setSendError(errorMessage(error, "The setting could not be saved. Please try again."));
     } finally {
@@ -282,7 +301,11 @@ export function LeonPage() {
               <Cpu aria-hidden="true" />
               {status.provider ?? "AI provider"} · {status.model ?? "model not named"}
             </span>
-            <LeonConsent status={status} busy={consentBusy} onChange={(next) => void changeConsent(next)} />
+            <LeonConsent
+              status={status}
+              busy={consentBusy}
+              onChange={(purpose, next) => void changeConsent(purpose, next)}
+            />
             <LeonDataUseNotice status={status} compact />
           </div>
 
@@ -318,7 +341,7 @@ export function LeonPage() {
                   key={prompt}
                   type="button"
                   className="chip"
-                  disabled={sending}
+                  disabled={sending || !canSend}
                   onClick={() => void send(prompt)}
                 >
                   {prompt}
@@ -340,6 +363,13 @@ export function LeonPage() {
             </div>
           ) : null}
 
+          {canSend ? null : (
+            <p className="hint leon__gate">
+              Leon sends nothing to {status.provider ?? "the AI provider"} until you turn on
+              message sending above.
+            </p>
+          )}
+
           <form className="leon__composer" onSubmit={onSubmit}>
             <label className="sr-only" htmlFor="leon-input">
               Message for Leon
@@ -350,12 +380,20 @@ export function LeonPage() {
               rows={2}
               value={input}
               maxLength={status.limits.max_message_chars}
-              placeholder="Ask Leon a question…"
-              disabled={sending}
+              placeholder={
+                canSend
+                  ? "Ask Leon a question…"
+                  : "Turn on message sending above to ask Leon a question."
+              }
+              disabled={sending || !canSend}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={onKeyDown}
             />
-            <button type="submit" className="btn btn-primary" disabled={sending || !input.trim()}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={sending || !canSend || !input.trim()}
+            >
               <Send aria-hidden="true" />
               {sending ? "Sending…" : "Send"}
             </button>
