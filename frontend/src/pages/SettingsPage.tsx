@@ -28,7 +28,7 @@ import { errorMessage } from "../api";
 import { useAuth } from "../auth-context";
 import { PageHeader } from "../components/Primitives";
 import { GlassCard } from "../components/GlassCard";
-import { LeonConsent, LeonDataUseNotice } from "../components/LeonConsent";
+import { LeonConsent } from "../components/LeonConsent";
 import { Reveal } from "../components/Reveal";
 import { UserAvatar } from "../components/UserAvatar";
 import {
@@ -528,23 +528,17 @@ export function SettingsPage({ section, jump }: { section: SettingsSection | nul
               {leonState === "ready" && leon && leon.configured ? (
                 <>
                   <p className="settings__text">
-                    Leon AI is an optional assistant on the Leon page. Its answers are generated
-                    by {leon.provider ?? "the AI provider"}
-                    {leon.external
-                      ? ", which is outside this deployment."
-                      : ", which runs on the API host."}{" "}
-                    Nothing is sent to it until you allow it: one choice covers your chat
-                    messages and conversation history, the other covers a short summary of your
-                    SecureScope data. Both are off until you turn them on. Leon sends only what
-                    the question needs, never your complete scan history and never your access
-                    token.
+                    Leon AI is an optional assistant on the Leon page. Nothing is sent to the AI
+                    provider until you allow it: one choice covers your chat messages and
+                    conversation history, the other covers a short summary of your SecureScope
+                    data. Both are off until you turn them on. Which provider answers, and what
+                    it does with the data, is stated under Privacy information below.
                   </p>
                   <LeonConsent
                     status={leon}
                     busy={consentBusy}
                     onChange={(purpose, next) => void changeConsent(purpose, next)}
                   />
-                  <LeonDataUseNotice status={leon} />
                   <NoticeLine notice={consentNotice} />
                 </>
               ) : null}
