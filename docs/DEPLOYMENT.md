@@ -33,6 +33,50 @@ root (loaded by `backend/app/supabase_client.py`). It does not read `frontend/.e
 | `SUPABASE_SERVICE_KEY` | no | Server-side only. Only enables `admin_create_user` in `supabase_client.py`. Leave unset unless that function is used. Never give it to the frontend. |
 | `SUPABASE_JWKS` | no | Replaces the signing keys fetched from Supabase. Used by the tests; leave unset in production or a key rotation will not be picked up. |
 
+#### Leon AI (optional, backend only)
+
+Leon is the assistant behind **Leon AI** in the application. It is off until
+`LEON_API_BASE_URL` and `LEON_MODEL` are both set. Until then `GET
+/api/leon/status` reports `configured: false` with a setup message, `POST
+/api/leon/chat` answers `503`, and no data is sent to any AI provider.
+
+The backend calls one OpenAI-compatible endpoint, `POST
+{LEON_API_BASE_URL}/chat/completions`. Every variable below is read by the
+backend only: none of them is embedded in the frontend bundle, and the API
+never returns the key or the provider's address to the browser. Setting them on
+a production host changes its configuration and **needs approval**.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `LEON_API_BASE_URL` | yes, for Leon | Base address of the OpenAI-compatible API, without `/chat/completions`. Must start with `http://` or `https://`. |
+| `LEON_MODEL` | yes, for Leon | Model id the provider should use. Take it from the provider's current model list; do not copy an old name. |
+| `LEON_API_KEY` | for a hosted provider | Sent as `Authorization: Bearer …`. Leave unset for a local model that needs none. Keep it in the host's secret store and never commit it. |
+| `LEON_PROVIDER_LABEL` | no | Name shown to users, for example `Google Gemini`. Without it users see `Hosted provider` or `Local model`, and the provider's address is not shown. |
+| `LEON_EXTERNAL` | no | `1` or `true` when data sent to the provider leaves the deployment, `0` or `false` when it does not. By default a local address counts as inside and anything else as outside. |
+| `LEON_TIMEOUT_SECONDS` | no | Seconds allowed for one provider call. Default 30, clamped to 1–100. |
+| `LEON_MAX_OUTPUT_TOKENS` | no | Tokens the model may generate for one answer. Default 4096, clamped to 100–8192. Gemini models think before they answer and the thinking tokens count towards this limit. |
+| `LEON_MAX_MESSAGE_CHARS` | no | Longest question a user may send. Default 4000, clamped to 100–20000. |
+| `LEON_MAX_REQUEST_BYTES` | no | Largest request body accepted. Default 16384, clamped to 1024–262144. |
+| `LEON_MAX_CONTEXT_CHARS` | no | Longest SecureScope summary added to a question. Default 6000, clamped to 500–50000. |
+| `LEON_MAX_HISTORY_MESSAGES` | no | Earlier messages sent along with a question. Default 12, clamped to 0–50. |
+| `LEON_RATE_LIMIT_PER_MINUTE` | no | Questions per user per minute. Default 20, clamped to 1–1000. |
+
+**Google Gemini.** The OpenAI-compatible address is
+`https://generativelanguage.googleapis.com/v1beta/openai/`, with the API key sent
+as a bearer token. On 2026-12-04 Google's documented stable Flash model was
+`gemini-3.8-flash`; confirm the name and its free-tier eligibility in Google's
+model list before deploying, because model names change. Google's compatibility
+layer is documented as beta and ignores parameters it does not support. With a
+free-tier key Google may use prompts and responses to improve its products and
+have people review them: Settings → Privacy and the Leon AI page say so next to
+the data-sharing switch, and sharing is off until the user turns it on.
+
+For a hosted provider, allow outbound HTTPS from the API host to the provider's
+address. Keep the API on a single process: each Leon conversation is kept in
+memory (the last 100 messages per user, the least recently active of 1000 users
+being forgotten) and is lost when the API restarts, and it is not shared
+between processes. Leon adds no table to the database.
+
 ### Frontend (build time)
 
 Vite embeds these values into the bundle when `npm run build` runs.

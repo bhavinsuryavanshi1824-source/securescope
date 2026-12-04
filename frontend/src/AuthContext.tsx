@@ -7,6 +7,19 @@ import { AuthContext, type User } from "./auth-context";
 // The context and the useAuth hook live in ./auth-context so that this file
 // only exports a component.
 
+// A string field of a Supabase metadata object, or undefined when it is
+// missing or is not a string.
+function textOf(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+// An avatar address is only used when it is an https URL, so a provider
+// cannot make the app load an image over an insecure connection.
+function httpsUrl(value: unknown): string | undefined {
+  const text = textOf(value);
+  return text && text.startsWith("https://") ? text : undefined;
+}
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
   // True until the stored session has been read, so the login page is not
@@ -88,8 +101,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const token = session?.access_token ?? null;
-  const user: User | null = session?.user
-    ? { id: session.user.id, email: session.user.email ?? undefined }
+  const sessionUser = session?.user;
+  const user: User | null = sessionUser
+    ? {
+        id: sessionUser.id,
+        email: sessionUser.email ?? undefined,
+        createdAt: sessionUser.created_at ?? undefined,
+        lastSignInAt: sessionUser.last_sign_in_at ?? undefined,
+        emailConfirmedAt: sessionUser.email_confirmed_at ?? undefined,
+        provider: textOf(sessionUser.app_metadata?.provider),
+        fullName: textOf(sessionUser.user_metadata?.full_name),
+        avatarUrl: httpsUrl(sessionUser.user_metadata?.avatar_url),
+      }
     : null;
 
   return (

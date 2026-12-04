@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 # backend.app.supabase_client loads .env on import, so it has to be imported
 # before anything that reads the Supabase settings.
 from backend.app.errors import supabase_http_error
+from backend.app.leon.middleware import LeonBodyLimitMiddleware
 from backend.app.supabase_client import SupabaseError, select_scan
 from backend.reports.report_generator import generate_csv_report
 from backend.reports.pdf_generator import generate_pdf_report
@@ -36,7 +37,12 @@ from backend.app.routers.projects import router as projects_router
 app.include_router(projects_router)
 from backend.app.routers.findings import router as findings_router
 app.include_router(findings_router)
+from backend.app.leon.router import router as leon_router
+app.include_router(leon_router)
 
+# Added before CORS so that the CORS middleware stays outermost and also adds
+# its headers to a request the Leon body limit refuses.
+app.add_middleware(LeonBodyLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,

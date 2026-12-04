@@ -3,6 +3,16 @@ import { createContext, useContext } from "react";
 export type User = {
   id: string;
   email?: string;
+  // Details the Supabase user object carries. The Settings page shows them;
+  // each one is absent when Supabase does not provide it.
+  createdAt?: string;
+  lastSignInAt?: string;
+  emailConfirmedAt?: string;
+  // The sign-in provider Supabase recorded for the account ("email", "google", ...).
+  provider?: string;
+  // Profile fields from the provider, when the account has any.
+  fullName?: string;
+  avatarUrl?: string;
 };
 
 export type AuthContextType = {

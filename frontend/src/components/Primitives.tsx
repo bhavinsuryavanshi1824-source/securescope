@@ -10,12 +10,18 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  titleId,
+  titleTabIndex,
 }: {
   eyebrow: string;
   icon?: ReactNode;
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  // Lets a page move focus to its title, for example after a menu entry
+  // opened the page.
+  titleId?: string;
+  titleTabIndex?: number;
 }) {
   return (
     <header className="page-header">
@@ -24,7 +30,9 @@ export function PageHeader({
           {icon}
           {eyebrow}
         </div>
-        <h1 className="page-title">{title}</h1>
+        <h1 className="page-title" id={titleId} tabIndex={titleTabIndex}>
+          {title}
+        </h1>
         {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
       </div>
       {actions ? <div className="page-header__actions">{actions}</div> : null}

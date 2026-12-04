@@ -9,10 +9,13 @@ import { useBackendHealth } from "./lib/useBackendHealth";
 import { Dashboard } from "./pages/Dashboard";
 import { FindingsPage } from "./pages/FindingsPage";
 import { JobsPage } from "./pages/JobsPage";
+import { LeonPage } from "./pages/LeonPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ScanDetailPage } from "./pages/ScanDetailPage";
 import { ScansPage } from "./pages/ScansPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import type { SettingsSection } from "./settings";
 
 const TITLES: Record<View, string> = {
   dashboard: "Dashboard",
@@ -22,6 +25,8 @@ const TITLES: Record<View, string> = {
   findings: "Findings",
   jobs: "Jobs",
   reports: "Reports",
+  settings: "Settings",
+  leon: "Leon AI",
 };
 
 const EASE_OUT: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -36,6 +41,10 @@ export default function Workspace() {
   const [scanId, setScanId] = useState("");
   // The assessment shown on the scan details page.
   const [detailScanId, setDetailScanId] = useState("");
+  // The Settings section the profile menu asked for, and a counter that lets
+  // the same entry be chosen again while the page is already open.
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const [settingsJump, setSettingsJump] = useState(0);
   const { state: backend, retry, refresh } = useBackendHealth();
   const reduceMotion = useReducedMotion();
 
@@ -63,6 +72,12 @@ export default function Workspace() {
 
   const openScans = useCallback(() => setView("scans"), []);
 
+  const openSettings = useCallback((section?: SettingsSection) => {
+    setSettingsSection(section ?? null);
+    setSettingsJump((count) => count + 1);
+    setView("settings");
+  }, []);
+
   const status = <BackendStatusPill state={backend} />;
 
   // Each page fades in as the previous one fades out.
@@ -75,6 +90,7 @@ export default function Workspace() {
       title={TITLES[view]}
       status={status}
       user={user}
+      onOpenSettings={openSettings}
       onLogout={logout}
     >
       <BackendStatusBanner state={backend} onRetry={retry} />
@@ -126,6 +142,8 @@ export default function Workspace() {
           {view === "reports" && (
             <ReportsPage token={token} scanId={scanId} onScanChange={setScanId} />
           )}
+          {view === "settings" && <SettingsPage section={settingsSection} jump={settingsJump} />}
+          {view === "leon" && <LeonPage />}
         </motion.div>
       </AnimatePresence>
     </AppShell>

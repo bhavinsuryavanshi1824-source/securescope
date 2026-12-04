@@ -3,11 +3,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   Activity,
+  Bot,
   FileText,
   FolderKanban,
   LayoutDashboard,
   ListChecks,
-  LogOut,
   Menu,
   Radar,
   Shield,
@@ -15,7 +15,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import type { User } from "../auth-context";
+import type { SettingsSection } from "../settings";
 import { initials } from "../theme";
+import { ProfileMenu } from "./ProfileMenu";
 
 export type View =
   | "dashboard"
@@ -24,7 +27,9 @@ export type View =
   | "scan"
   | "findings"
   | "jobs"
-  | "reports";
+  | "reports"
+  | "settings"
+  | "leon";
 
 const NAV_ITEMS: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -33,9 +38,8 @@ const NAV_ITEMS: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "findings", label: "Findings", icon: ListChecks },
   { id: "jobs", label: "Jobs", icon: Activity },
   { id: "reports", label: "Reports", icon: FileText },
+  { id: "leon", label: "Leon AI", icon: Bot },
 ];
-
-type User = { id: string; email?: string };
 
 type Props = {
   view: View;
@@ -43,13 +47,23 @@ type Props = {
   title: string;
   status: ReactNode;
   user: User | null;
+  onOpenSettings: (section?: SettingsSection) => void;
   onLogout: () => void;
   children: ReactNode;
 };
 
 // The signed-in frame: a fixed glass sidebar, a sticky top bar and the page
 // area. Below 1025 px the sidebar becomes a drawer that the menu button opens.
-export function AppShell({ view, onNavigate, title, status, user, onLogout, children }: Props) {
+export function AppShell({
+  view,
+  onNavigate,
+  title,
+  status,
+  user,
+  onOpenSettings,
+  onLogout,
+  children,
+}: Props) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const reduceMotion = useReducedMotion();
 
@@ -172,15 +186,8 @@ export function AppShell({ view, onNavigate, title, status, user, onLogout, chil
           {status}
 
           {user ? (
-            <span className="app-topbar__user truncate" title={user.email || user.id}>
-              {user.email || user.id}
-            </span>
+            <ProfileMenu user={user} onOpenSettings={onOpenSettings} onLogout={onLogout} />
           ) : null}
-
-          <button type="button" className="btn btn-sm" onClick={onLogout}>
-            <LogOut aria-hidden="true" />
-            Logout
-          </button>
         </header>
 
         <main id="main-content" className="app-content" tabIndex={-1}>

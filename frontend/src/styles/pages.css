@@ -647,3 +647,464 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------------------------------------------------------------- Settings */
+
+.settings {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px 24px;
+  align-items: start;
+}
+
+.settings__nav {
+  position: sticky;
+  top: calc(var(--topbar-h) + 18px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings__nav-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  transition:
+    color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+
+.settings__nav-item svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.settings__nav-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.settings__nav-item[aria-current="true"] {
+  border-color: rgba(110, 168, 255, 0.36);
+  background: linear-gradient(90deg, rgba(79, 140, 255, 0.26), rgba(139, 92, 246, 0.12));
+  color: #fff;
+}
+
+.settings__sections {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* A section that is scrolled to stops below the sticky top bar. */
+.settings__section {
+  scroll-margin-top: calc(var(--topbar-h) + 18px);
+}
+
+.settings__section .card-title:focus {
+  outline: none;
+}
+
+.settings__profile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.settings__avatar {
+  width: 48px;
+  height: 48px;
+  font-size: 16px;
+}
+
+.settings__sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 22px 0 6px;
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.settings__sub:first-child {
+  margin-top: 0;
+}
+
+.settings__sub svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  flex: none;
+}
+
+.settings__text {
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.settings__text + .settings__text {
+  margin-top: 8px;
+}
+
+.settings__text a,
+.settings__list a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.settings__text a svg,
+.settings__list a svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.settings__list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.settings__list li {
+  position: relative;
+  padding-left: 16px;
+}
+
+.settings__list li::before {
+  content: "";
+  position: absolute;
+  top: 0.62em;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.settings__facts {
+  margin: 0;
+}
+
+.settings__fact {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 4px 16px;
+  padding: 11px 0;
+  border-top: 1px solid var(--glass-border);
+}
+
+.settings__fact:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings__fact dt {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings__fact dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.settings__fact-hint {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.settings__note {
+  margin-top: 14px;
+}
+
+.settings__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.settings__action {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.settings__action-body {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.settings__action-body .settings__sub {
+  margin-top: 0;
+}
+
+.settings__action .alert {
+  margin-top: 10px;
+}
+
+.settings__action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings__nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings__nav-item {
+    width: auto;
+    min-height: 34px;
+    border-color: var(--glass-border-strong);
+    border-radius: var(--radius-pill);
+  }
+}
+
+@media (max-width: 560px) {
+  .settings__fact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings__action-buttons {
+    width: 100%;
+  }
+
+  .settings__action-buttons .btn {
+    flex: 1 1 auto;
+  }
+}
+
+/* ----------------------------------------------------------------- Leon AI */
+
+.leon {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.leon__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.leon__provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.leon__provider svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  flex: none;
+}
+
+.leon-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.leon-consent__toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.leon-consent__toggle input {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  accent-color: var(--blue);
+  flex: none;
+  cursor: pointer;
+}
+
+.leon__messages {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 220px;
+  max-height: min(56vh, 560px);
+  padding: 16px 2px;
+  overflow-y: auto;
+}
+
+.leon__message {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: min(760px, 100%);
+}
+
+.leon__message--user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.leon__message--assistant {
+  align-self: flex-start;
+}
+
+.leon__role {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.leon__bubble {
+  padding: 11px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 14.5px;
+  line-height: 1.6;
+  /* The answer is plain text: keep its line breaks and wrap long words. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.leon__message--user .leon__bubble {
+  border-color: rgba(110, 168, 255, 0.34);
+  background: linear-gradient(135deg, rgba(31, 182, 255, 0.16), rgba(124, 92, 255, 0.14));
+}
+
+.leon__typing {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.leon__evidence {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.leon__evidence--data {
+  color: var(--success);
+}
+
+.leon__evidence--warn {
+  color: var(--risk-medium);
+}
+
+.leon__error {
+  align-items: center;
+}
+
+.leon__error span {
+  flex: 1;
+  min-width: 0;
+}
+
+.leon__composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.leon__input {
+  flex: 1;
+  min-height: 52px;
+  max-height: 180px;
+}
+
+@media (max-width: 560px) {
+  .leon__composer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* What the AI provider's terms say about the data it receives. */
+.leon-notice {
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 190, 92, 0.32);
+  border-radius: var(--radius-md);
+  background: rgba(255, 190, 92, 0.06);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.leon-notice__title {
+  margin-bottom: 6px;
+  color: var(--risk-medium);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.leon-notice p + p {
+  margin-top: 8px;
+}
+
+.leon-notice a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.leon-notice a svg {
+  width: 13px;
+  height: 13px;
+}
