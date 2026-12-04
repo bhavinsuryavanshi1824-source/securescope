@@ -1,18 +1,19 @@
 
-from fastapi import FastAPI, HTTPException, Depends
+import logging
+import re
 
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, Response
 
-from backend.app.database_extended import get_scans, save_scan
-from backend.app.supabase_client import insert_scan
-from backend.risk_engine.engine import assess_finding
-from typing import Dict, Any
-from backend.risk_engine.explanations import explain_finding
-from backend.scanner.scanner import validate_target, run_nmap_scan
+# backend.app.supabase_client loads .env on import, so it has to be imported
+# before anything that reads the Supabase settings.
+from backend.app.errors import supabase_http_error
+from backend.app.supabase_client import SupabaseError, select_scan
 from backend.reports.report_generator import generate_csv_report
 from backend.reports.pdf_generator import generate_pdf_report
+
+logger = logging.getLogger(__name__)
 
 
 app = FastAPI(
@@ -33,6 +34,8 @@ from backend.app.routers.scans import router as scans_router
 app.include_router(scans_router)
 from backend.app.routers.projects import router as projects_router
 app.include_router(projects_router)
+from backend.app.routers.findings import router as findings_router
+app.include_router(findings_router)
 
 
 app.add_middleware(
@@ -49,88 +52,64 @@ app.add_middleware(
 )
 
 
-class RealScanRequest(BaseModel):
-    target: str
+@app.exception_handler(SupabaseError)
+async def handle_supabase_error(request: Request, exc: SupabaseError) -> JSONResponse:
+    """Return the HTTP status that matches a failed Supabase operation."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
 
-def enrich_finding(finding: dict) -> dict:
-    """Add risk assessment, explanation, remediation, and priority."""
-    assessed = assess_finding(finding)
-    return explain_finding(assessed)
+_UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
-def get_loopback_target(target: str) -> str:
-    """Restrict real scans to loopback addresses."""
-    try:
-        validated_target = validate_target(target)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid target: {exc}",
-        ) from exc
+def _safe_filename_part(value: object) -> str:
+    """Return a value that is safe to embed in a Content-Disposition filename."""
+    cleaned = _UNSAFE_FILENAME_CHARS.sub("_", str(value)).strip("._")
+    return cleaned[:64] or "scan"
 
-    if validated_target not in ("127.0.0.1", "::1"):
+
+def find_saved_scan(scan_id: str, current_user: dict) -> dict:
+    """Return the Supabase scan the caller is allowed to read.
+
+    Mirrors GET /scans/{scan_id}: 404 when the scan is not visible to this
+    user and 403 when it belongs to somebody else.
+    """
+    selected_scan = select_scan(scan_id, token=current_user["token"])
+
+    if (
+        selected_scan.get("owner_id") != current_user["id"]
+        and current_user.get("role") != "admin"
+    ):
         raise HTTPException(
             status_code=403,
-            detail="Real scans are restricted to 127.0.0.1 or ::1.",
-        )
-
-    return validated_target
-
-
-def build_summary(findings: list[dict]) -> dict:
-    """Count findings by risk level."""
-    levels = [
-        str(item.get("risk_level", "INFO")).upper()
-        for item in findings
-    ]
-
-    return {
-        "total_findings": len(findings),
-        "high": sum(
-            level in ("HIGH", "CRITICAL") for level in levels
-        ),
-        "medium": levels.count("MEDIUM"),
-        "low": levels.count("LOW"),
-        "info": sum(
-            level in ("INFO", "INFORMATIONAL") for level in levels
-        ),
-    }
-
-
-def save_and_return_scan(target: str, findings: list[dict], owner_id: int | None = None) -> dict:
-    """Save scan results (with optional owner) and return the scan details."""
-    if owner_id is not None:
-        scan_id = save_scan(target, findings, owner_id=owner_id)
-    else:
-        scan_id = save_scan(target, findings)
-    return {
-        "id": scan_id,
-        "target": target,
-        "findings": findings,
-        "summary": build_summary(findings),
-    }
-
-
-def find_saved_scan(scan_id: int) -> dict:
-    """Find a saved scan by ID."""
-    scans = get_scans()
-
-    selected_scan = next(
-        (
-            scan for scan in scans
-            if str(scan.get("id")) == str(scan_id)
-        ),
-        None,
-    )
-
-    if selected_scan is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Scan not found",
+            detail="Forbidden",
         )
 
     return selected_scan
+
+
+def _scan_for_report(scan_id: str, current_user: dict) -> dict:
+    """Return the scan a report is generated from, or a generic error.
+
+    A failed lookup is answered with the status that matches it and a fixed
+    message; the database's own wording is only written to the server log.
+    """
+    try:
+        return find_saved_scan(scan_id, current_user)
+    except SupabaseError as exc:
+        raise supabase_http_error(exc, "report lookup", "Scan not found.") from exc
+
+
+def _report_generation_failed(current_user: dict) -> HTTPException:
+    """Log why a report could not be generated and answer without the reason.
+
+    Must be called from inside the ``except`` block, so the log record
+    carries the traceback.
+    """
+    logger.exception("Report generation failed for user %s", current_user.get("id"))
+    return HTTPException(
+        status_code=500,
+        detail="Could not generate the report. Please try again.",
+    )
 
 
 @app.get("/")
@@ -150,68 +129,50 @@ def health_check():
     return {"status": "healthy"}
 
 
-@app.post("/scans/demo")
-def demo_scan(current_user: dict = Depends(get_current_user)):
-    """Demo scan endpoint used in tests. Creates a static demo scan."""
-    raw_findings = [
-        {"port": 80, "service": "http", "encrypted": False},
-        {"port": 443, "service": "https", "encrypted": True},
-    ]
-    findings = [enrich_finding(f) for f in raw_findings]
-    payload = {
-        "target": "demo-target",
-        "findings": findings,
-        "summary": build_summary(findings),
-        "owner_id": current_user["id"],
-    }
-    return insert_scan(payload, token=current_user["token"])
-# The original inline /scans handler has been removed to avoid route conflicts.
-
-
-
-
-
-
-
-
-
-
 @app.get("/scans/{scan_id}/report.csv")
-def download_scan_report(scan_id: int):
+def download_scan_report(scan_id: str, current_user: dict = Depends(get_current_user)):
     """Generate a CSV report for a saved scan."""
-    selected_scan = find_saved_scan(scan_id)
+    selected_scan = _scan_for_report(scan_id, current_user)
 
     try:
-        return generate_csv_report(
+        csv_report = generate_csv_report(
             selected_scan["target"],
             selected_scan["findings"],
         )
     except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Could not generate CSV report: {exc}",
-        ) from exc
+        raise _report_generation_failed(current_user) from exc
+
+    filename = _safe_filename_part(selected_scan.get("id", scan_id))
+
+    return Response(
+        content=csv_report,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="securescope-report-{filename}.csv"'
+            )
+        },
+    )
 
 
 @app.get("/scans/{scan_id}/report.pdf")
-def download_scan_pdf(scan_id: int):
+def download_scan_pdf(scan_id: str, current_user: dict = Depends(get_current_user)):
     """Generate and download a PDF report for a saved scan."""
-    selected_scan = find_saved_scan(scan_id)
+    selected_scan = _scan_for_report(scan_id, current_user)
 
     try:
         pdf_bytes = generate_pdf_report(selected_scan)
-
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": (
-                    f'attachment; filename="securescope-report-{scan_id}.pdf"'
-                )
-            },
-        )
     except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Could not generate PDF report: {exc}",
-        ) from exc
+        raise _report_generation_failed(current_user) from exc
+
+    filename = _safe_filename_part(selected_scan.get("id", scan_id))
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="securescope-report-{filename}.pdf"'
+            )
+        },
+    )

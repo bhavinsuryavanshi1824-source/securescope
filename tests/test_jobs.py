@@ -1,101 +1,254 @@
-import os, json, pytest
-from jose.utils import base64url_encode
+"""Job API tests: the status comes from Supabase and is owned by the worker."""
 
-@pytest.fixture(autouse=True)
-def _jwks_env(monkeypatch):
-    monkeypatch.setenv('SUPABASE_JWKS', json.dumps({
-        "keys": [{"kty": "oct", "k": base64url_encode(b"test-secret-key").decode(), "alg": "HS256", "kid": "test-key"}]
-    }))
-    monkeypatch.setenv('SUPABASE_URL', 'https://example.supabase.co')
-    monkeypatch.setenv('SUPABASE_ANON_KEY', 'example-anon-key')
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
-# Import the FastAPI app
 from backend.app.main import app
-
-# Reuse token creation helper from test_jwt_verification
-from tests.test_jwt_verification import create_token, set_jwks
+from backend.app.supabase_client import SupabaseError
+from tests.test_jwt_verification import create_token
 
 client = TestClient(app)
 
-@pytest.fixture(scope="function")
-def user_token(monkeypatch):
-    # Ensure env vars are set (set_jwks fixture already does this globally)
-    token = create_token()
-    return token
 
-@pytest.fixture(scope="function")
-def admin_token(monkeypatch):
-    token = create_token(payload_overrides={"sub": "admin-1", "role": "admin"})
-    return token
-
-@pytest.fixture(scope="function")
-def other_user_token(monkeypatch):
-    token = create_token(payload_overrides={"sub": "user-2"})
-    return token
-
-def _auth_headers(token: str) -> dict:
+def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
-def test_job_crud_flow(user_token):
-    # 1. Create a demo scan owned by the user
-    resp = client.post("/scans/demo", headers=_auth_headers(user_token))
-    assert resp.status_code == 200
-    scan = resp.json()
-    scan_id = scan["id"]
 
-    # 2. Create a job for that scan
-    job_payload = {"scan_id": scan_id, "status": "pending"}
-    resp = client.post("/jobs", json=job_payload, headers=_auth_headers(user_token))
-    assert resp.status_code == 201
-    job = resp.json()
-    job_id = job["id"]
-    assert job["owner_id"] == "user-123"  # token sub from fixture
+@pytest.fixture
+def user_token():
+    return create_token()
 
-    # 3. List jobs – should contain the newly created job
-    resp = client.get("/jobs", headers=_auth_headers(user_token))
-    assert resp.status_code == 200
-    jobs = resp.json()
-    assert any(j["id"] == job_id for j in jobs)
 
-    # 4. Retrieve the job directly
-    resp = client.get(f"/jobs/{job_id}", headers=_auth_headers(user_token))
-    assert resp.status_code == 200
-    fetched = resp.json()
-    assert fetched["id"] == job_id
+@pytest.fixture
+def other_user_token():
+    return create_token(payload_overrides={"sub": "user-2"})
 
-    # 5. Update the job status
-    resp = client.patch(f"/jobs/{job_id}", json={"status": "running"}, headers=_auth_headers(user_token))
-    assert resp.status_code == 200
-    updated = resp.json()
-    assert updated["status"] == "running"
 
-    # 6. Delete the job
-    resp = client.delete(f"/jobs/{job_id}", headers=_auth_headers(user_token))
-    assert resp.status_code == 204
+@pytest.fixture
+def admin_token():
+    return create_token(payload_overrides={"sub": "admin-1", "role": "admin"})
 
-    # 7. Verify it is gone
-    resp = client.get(f"/jobs/{job_id}", headers=_auth_headers(user_token))
-    assert resp.status_code == 404
 
-def test_job_cross_user_access(user_token, other_user_token, admin_token):
-    # Create a scan and a job for the first user
-    resp = client.post("/scans/demo", headers=_auth_headers(user_token))
-    scan = resp.json()
-    scan_id = scan["id"]
-    job_payload = {"scan_id": scan_id, "status": "pending"}
-    resp = client.post("/jobs", json=job_payload, headers=_auth_headers(user_token))
-    job = resp.json()
-    job_id = job["id"]
+def _job(supabase, **overrides):
+    row = {
+        "owner_id": "user-123",
+        "status": "queued",
+        "scan_type": "demo",
+        "target": "demo-target",
+    }
+    row.update(overrides)
+    return supabase.seed("jobs", **row)
 
-    # Other user should receive 403 when accessing the job
-    resp = client.get(f"/jobs/{job_id}", headers=_auth_headers(other_user_token))
-    assert resp.status_code == 403
 
-    # Admin should be able to access the job
-    resp = client.get(f"/jobs/{job_id}", headers=_auth_headers(admin_token))
-    assert resp.status_code == 200
-    admin_view = resp.json()
-    assert admin_view["id"] == job_id
-    assert admin_view["owner_id"] == "user-123"
+def test_jobs_are_listed_and_retrieved(supabase, user_token):
+    job = _job(supabase)
+
+    listed = client.get("/jobs/", headers=_auth(user_token))
+    fetched = client.get(f"/jobs/{job['id']}", headers=_auth(user_token))
+
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()] == [job["id"]]
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "queued"
+
+
+def test_job_list_answers_without_the_trailing_slash(supabase, user_token):
+    job = _job(supabase)
+
+    response = client.get("/jobs", headers=_auth(user_token), follow_redirects=False)
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()] == [job["id"]]
+
+
+def test_jobs_are_listed_newest_first(supabase, user_token):
+    # Primary keys are random UUIDs, so only created_at can order the list.
+    older = _job(supabase)
+    newer = _job(supabase)
+
+    listed = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert [item["id"] for item in listed] == [newer["id"], older["id"]]
+
+
+def test_job_status_endpoint_reads_supabase(supabase, user_token):
+    job = _job(supabase, status="completed", scan_id=7)
+
+    response = client.get(f"/jobs/status/{job['id']}", headers=_auth(user_token))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "job_id": job["id"],
+        "status": "completed",
+        "scan_id": 7,
+        "error": None,
+        "started_at": None,
+        "finished_at": None,
+    }
+
+
+def test_unknown_job_is_not_found(supabase, user_token):
+    assert client.get("/jobs/999", headers=_auth(user_token)).status_code == 404
+    assert client.get("/jobs/status/999", headers=_auth(user_token)).status_code == 404
+
+
+def test_jobs_are_not_visible_to_other_users(supabase, user_token, other_user_token):
+    job = _job(supabase)
+
+    assert client.get("/jobs/", headers=_auth(other_user_token)).json() == []
+    assert client.get(f"/jobs/{job['id']}", headers=_auth(other_user_token)).status_code == 404
+    assert client.delete(f"/jobs/{job['id']}", headers=_auth(other_user_token)).status_code == 404
+
+
+def test_ownership_is_enforced_without_rls(supabase_without_rls, user_token, other_user_token):
+    job = _job(supabase_without_rls)
+
+    assert client.get("/jobs/", headers=_auth(other_user_token)).json() == []
+    assert client.get(f"/jobs/{job['id']}", headers=_auth(other_user_token)).status_code == 403
+    assert client.delete(f"/jobs/{job['id']}", headers=_auth(other_user_token)).status_code == 403
+    assert supabase_without_rls.tables["jobs"][0]["status"] == "queued"
+
+
+def test_admin_may_view_another_users_job(supabase_without_rls, user_token, admin_token):
+    job = _job(supabase_without_rls)
+
+    response = client.get(f"/jobs/{job['id']}", headers=_auth(admin_token))
+
+    assert response.status_code == 200
+    assert response.json()["owner_id"] == "user-123"
+
+
+def test_clients_cannot_create_or_fake_jobs(supabase, user_token):
+    job = _job(supabase)
+
+    created = client.post(
+        "/jobs/",
+        json={"scan_id": 1, "status": "running"},
+        headers=_auth(user_token),
+    )
+    patched = client.patch(
+        f"/jobs/{job['id']}",
+        json={"status": "running"},
+        headers=_auth(user_token),
+    )
+
+    assert created.status_code == 405
+    assert patched.status_code == 405
+    assert supabase.tables["jobs"][0]["status"] == "queued"
+
+
+def test_stale_running_job_is_reported_as_failed(supabase, user_token):
+    started = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    _job(supabase, status="running", started_at=started)
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert jobs[0]["status"] == "failed"
+    assert "worker" in jobs[0]["error"]
+    assert supabase.tables["jobs"][0]["status"] == "failed"
+
+
+def test_recent_running_job_is_left_alone(supabase, user_token):
+    _job(supabase, status="running", started_at=datetime.now(timezone.utc).isoformat())
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert jobs[0]["status"] == "running"
+    assert supabase.tables["jobs"][0]["status"] == "running"
+
+
+def test_stale_queued_job_is_reported_as_failed(supabase, user_token):
+    created = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    _job(supabase, created_at=created)
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert jobs[0]["status"] == "failed"
+    assert "never started" in jobs[0]["error"]
+    assert jobs[0]["finished_at"]
+    assert supabase.tables["jobs"][0]["status"] == "failed"
+
+
+def test_recent_queued_job_is_left_alone(supabase, user_token):
+    _job(supabase, created_at=datetime.now(timezone.utc).isoformat())
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert jobs[0]["status"] == "queued"
+    assert supabase.tables["jobs"][0]["status"] == "queued"
+
+
+def test_finished_jobs_are_never_marked_stale(supabase, user_token):
+    old = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    completed = _job(
+        supabase,
+        status="completed",
+        created_at=old,
+        started_at=old,
+        finished_at=old,
+        scan_id=7,
+    )
+    failed = _job(
+        supabase,
+        status="failed",
+        created_at=old,
+        started_at=old,
+        finished_at=old,
+        error="Nmap was not found.",
+    )
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert {job["id"]: job["status"] for job in jobs} == {
+        completed["id"]: "completed",
+        failed["id"]: "failed",
+    }
+    assert {job["id"]: job["error"] for job in jobs}[failed["id"]] == "Nmap was not found."
+    # Neither finished job was rewritten.
+    assert len(supabase.requests) == 1
+
+
+def test_running_job_without_a_start_time_ages_from_its_creation(supabase, user_token):
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    _job(supabase, status="running", started_at=None, created_at=old)
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert jobs[0]["status"] == "failed"
+    assert "worker" in jobs[0]["error"]
+
+
+def test_job_without_a_usable_timestamp_is_not_judged(supabase, user_token):
+    _job(supabase, status="queued", created_at=None)
+    _job(supabase, status="running", started_at=None, created_at=None)
+
+    jobs = client.get("/jobs/", headers=_auth(user_token)).json()
+
+    assert sorted(job["status"] for job in jobs) == ["queued", "running"]
+    assert len(supabase.requests) == 1
+
+
+def test_job_can_be_deleted(supabase, user_token):
+    job = _job(supabase)
+
+    assert client.delete(f"/jobs/{job['id']}", headers=_auth(user_token)).status_code == 204
+    assert client.get(f"/jobs/{job['id']}", headers=_auth(user_token)).status_code == 404
+
+
+def test_jobs_require_authentication(supabase):
+    assert client.get("/jobs/").status_code == 401
+    assert client.get("/jobs/status/1").status_code == 401
+
+
+def test_job_listing_reports_a_supabase_failure(monkeypatch, user_token):
+    def unreachable(token):
+        raise SupabaseError("Unable to reach Supabase.", status_code=502)
+
+    monkeypatch.setattr("backend.app.jobs.select_jobs", unreachable)
+
+    response = client.get("/jobs/", headers=_auth(user_token))
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Unable to reach Supabase."}

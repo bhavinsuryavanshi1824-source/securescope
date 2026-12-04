@@ -49,3 +49,6 @@ t*.txt
 
 # Local scratch and temporary files
 scratch/
+
+# Screenshots written by the browser checks (docs/redesign)
+docs/redesign/screenshots/

@@ -1,0 +1,268 @@
+/* Data visualisations: severity donut, risk gauge and the activity chart.
+   All are SVG, drawn with d3-shape and animated with Motion. */
+
+.chart {
+  position: relative;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------- Donut */
+
+.donut {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px 26px;
+}
+
+.donut__svg {
+  width: 184px;
+  height: 184px;
+  flex: none;
+  overflow: visible;
+}
+
+.donut__segment {
+  cursor: default;
+  outline: none;
+  transition:
+    opacity var(--dur-fast) var(--ease-standard),
+    filter var(--dur-fast) var(--ease-standard);
+}
+
+.donut__segment:hover,
+.donut__segment:focus-visible {
+  filter: brightness(1.18) drop-shadow(0 0 8px rgba(140, 190, 255, 0.55));
+}
+
+.donut__segment[data-dimmed="true"] {
+  opacity: 0.4;
+}
+
+.donut__track {
+  fill: none;
+  stroke: rgba(148, 179, 255, 0.1);
+}
+
+.donut__total {
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.donut__label {
+  margin-top: 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.legend {
+  display: grid;
+  flex: 1;
+  gap: 9px;
+  min-width: 160px;
+}
+
+.legend__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+}
+
+.legend__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.legend__name {
+  flex: 1;
+  color: var(--text-2);
+}
+
+.legend__value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.legend__pct {
+  min-width: 4.5ch;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ------------------------------------------------------------------- Gauge */
+
+.gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.gauge__svg {
+  width: 100%;
+  max-width: 280px;
+  overflow: visible;
+}
+
+.gauge__value {
+  font-family: var(--font-display);
+  font-size: 42px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge__unit {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.gauge__band {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 4px 12px;
+  border: 1px solid;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gauge__band[data-band="minimal"] {
+  color: var(--risk-low);
+  border-color: rgba(94, 234, 212, 0.36);
+  background: rgba(94, 234, 212, 0.08);
+}
+
+.gauge__band[data-band="low"] {
+  color: var(--risk-info);
+  border-color: rgba(143, 176, 255, 0.36);
+  background: rgba(143, 176, 255, 0.08);
+}
+
+.gauge__band[data-band="moderate"] {
+  color: var(--risk-medium);
+  border-color: rgba(255, 181, 71, 0.4);
+  background: rgba(255, 181, 71, 0.08);
+}
+
+.gauge__band[data-band="high"] {
+  color: var(--risk-high);
+  border-color: rgba(255, 123, 123, 0.4);
+  background: rgba(255, 123, 123, 0.08);
+}
+
+.gauge__scale {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 280px;
+  margin-top: -4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-caption {
+  margin-top: 14px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* ---------------------------------------------------------- Activity chart */
+
+.activity-chart__svg {
+  display: block;
+  width: 100%;
+  height: 220px;
+  overflow: visible;
+}
+
+.activity-chart__bar {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.activity-chart__bar rect {
+  transition: filter var(--dur-fast) var(--ease-standard);
+}
+
+.activity-chart__bar[data-active="true"] rect,
+.activity-chart__bar:hover rect {
+  filter: brightness(1.25);
+}
+
+.activity-chart__grid {
+  stroke: rgba(148, 179, 255, 0.1);
+  stroke-dasharray: 3 5;
+}
+
+.activity-chart__axis {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-chart__tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  min-width: 150px;
+  padding: 9px 11px;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-sm);
+  background: rgba(13, 20, 38, 0.96);
+  box-shadow: var(--shadow-md);
+  font-size: 12.5px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.activity-chart__tip-title {
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.activity-chart__tip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.activity-chart__tip-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.activity-chart__tip-row b {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .donut__svg {
+    margin: 0 auto;
+  }
+}

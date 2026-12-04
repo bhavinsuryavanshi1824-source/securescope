@@ -93,3 +93,28 @@ def test_nmap_handles_timeout():
         ):
             with pytest.raises(RuntimeError, match="timed out"):
                 run_nmap_scan("127.0.0.1")
+
+
+def test_nmap_missing_is_reported_as_not_found():
+    # Nmap is neither on PATH nor at the standard Windows location.
+    with patch("backend.scanner.scanner.shutil.which", return_value=None):
+        with patch("backend.scanner.scanner.os.path.exists", return_value=False):
+            with pytest.raises(RuntimeError, match="Nmap was not found"):
+                run_nmap_scan("127.0.0.1")
+
+
+def test_nmap_falls_back_to_the_windows_location():
+    fake_result = MagicMock()
+    fake_result.returncode = 0
+    fake_result.stdout = '<nmaprun><host><ports/></host></nmaprun>'
+    fake_result.stderr = ""
+
+    with patch("backend.scanner.scanner.shutil.which", return_value=None):
+        with patch("backend.scanner.scanner.os.path.exists", return_value=True):
+            with patch(
+                "backend.scanner.scanner.subprocess.run",
+                return_value=fake_result,
+            ) as run:
+                assert run_nmap_scan("127.0.0.1") == []
+
+    assert run.call_args[0][0][0] == r"C:\Program Files (x86)\Nmap\nmap.exe"

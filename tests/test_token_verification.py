@@ -1,0 +1,557 @@
+"""Access token verification: ES256, issuer, audience, expiry and signature.
+
+Tokens are signed with a locally generated ES256 (P-256) key, the algorithm the
+connected Supabase project signs with, and are also checked against the key set
+that project actually publishes.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import threading
+import time
+
+import ecdsa
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from jose import jwk, jwt
+
+from backend.app import supabase_client, token_verification
+from backend.app.auth import verify_supabase_jwt
+from backend.app.main import app
+from backend.app.supabase_client import verify_token
+from backend.app.token_verification import (
+    SigningKeysUnavailable,
+    TokenError,
+    allowed_algorithms,
+    get_jwks,
+    verify_access_token,
+)
+
+client = TestClient(app)
+
+PROJECT_URL = "https://example.supabase.co"
+ANON_KEY = "example-anon-key"
+ISSUER = f"{PROJECT_URL}/auth/v1"
+KID = "test-es256-key"
+
+REAL_PROJECT_URL = "https://ctpvhgjvflmtsilumasu.supabase.co"
+REAL_ISSUER = f"{REAL_PROJECT_URL}/auth/v1"
+
+# The JWK set the connected Supabase project returned from
+# /auth/v1/.well-known/jwks.json on 2026-12-03. It holds a public key only, so
+# it is safe to keep here. No token for it can be made in a test; what is
+# checked against it is that the backend loads it and rejects everything that
+# does not match it.
+REAL_PROJECT_JWKS = {
+    "keys": [
+        {
+            "alg": "ES256",
+            "crv": "P-256",
+            "ext": True,
+            "key_ops": ["verify"],
+            "kid": "3754de0f-3f9b-4287-bd32-319216d13819",
+            "kty": "EC",
+            "use": "sig",
+            "x": "Cv0MzRlcwT_4suwS6HCxVz9E8sLkNO8qS-aHk3b-DWk",
+            "y": "sjZ0TU-EcWeJtg5e1fCnhXPH5mwhh6B6p2SlDxqW1bw",
+        }
+    ]
+}
+REAL_KID = REAL_PROJECT_JWKS["keys"][0]["kid"]
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _jwks_response(url, document):
+    """A response the way httpx returns one, with its request attached."""
+    return httpx.Response(200, json=document, request=httpx.Request("GET", url))
+
+
+@pytest.fixture(scope="module")
+def signing_key():
+    return ecdsa.SigningKey.generate(curve=ecdsa.NIST256p)
+
+
+@pytest.fixture(scope="module")
+def other_signing_key():
+    return ecdsa.SigningKey.generate(curve=ecdsa.NIST256p)
+
+
+def public_jwk(signing_key, kid=KID):
+    """Return the public half of a signing key as a JWK, as Supabase publishes it."""
+    public = jwk.construct(signing_key.to_pem().decode(), "ES256").public_key().to_dict()
+    return {**public, "kid": kid, "alg": "ES256", "use": "sig", "key_ops": ["verify"]}
+
+
+def es256_token(signing_key, kid=KID, drop=(), **overrides):
+    """Return a token shaped like a Supabase access token, signed with ES256."""
+    now = int(time.time())
+    claims = {
+        "sub": "user-123",
+        "aud": "authenticated",
+        "iss": ISSUER,
+        "iat": now,
+        "nbf": now - 5,
+        "exp": now + 3600,
+        "role": "authenticated",
+        "email": "user@example.com",
+        "app_metadata": {"provider": "email", "providers": ["email"]},
+        "user_metadata": {"email_verified": True},
+        "session_id": "11111111-2222-3333-4444-555555555555",
+        "is_anonymous": False,
+    }
+    claims.update(overrides)
+    for name in drop:
+        claims.pop(name, None)
+    return jwt.encode(
+        claims,
+        signing_key.to_pem().decode(),
+        algorithm="ES256",
+        headers={"kid": kid},
+    )
+
+
+def _b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _segments(header, claims):
+    return (
+        f"{_b64(json.dumps(header, separators=(',', ':')).encode())}."
+        f"{_b64(json.dumps(claims, separators=(',', ':')).encode())}"
+    )
+
+
+def hs256_token(secret, kid=KID, **overrides):
+    """Build an HS256 token by hand, so a public key can be used as the secret."""
+    now = int(time.time())
+    claims = {
+        "sub": "user-123",
+        "aud": "authenticated",
+        "iss": ISSUER,
+        "iat": now,
+        "exp": now + 3600,
+    }
+    claims.update(overrides)
+    signing_input = _segments({"alg": "HS256", "typ": "JWT", "kid": kid}, claims)
+    signature = hmac.new(secret, signing_input.encode(), hashlib.sha256).digest()
+    return f"{signing_input}.{_b64(signature)}"
+
+
+def unsigned_token(kid=KID, **overrides):
+    now = int(time.time())
+    claims = {
+        "sub": "user-123",
+        "aud": "authenticated",
+        "iss": ISSUER,
+        "iat": now,
+        "exp": now + 3600,
+    }
+    claims.update(overrides)
+    return _segments({"alg": "none", "typ": "JWT", "kid": kid}, claims) + "."
+
+
+def tamper_payload(token, **changes):
+    """Return a token whose payload was edited without touching the signature."""
+    header, payload, signature = token.split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    claims.update(changes)
+    return f"{header}.{_b64(json.dumps(claims, separators=(',', ':')).encode())}.{signature}"
+
+
+@pytest.fixture
+def es256_project(monkeypatch, signing_key):
+    """Point both verifiers at a project that signs tokens with ES256."""
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"keys": [public_jwk(signing_key)]}))
+    token_verification.reset_cache()
+    return signing_key
+
+
+@pytest.fixture
+def real_project(monkeypatch):
+    """Point both verifiers at the connected project and its real key set."""
+    monkeypatch.setenv("SUPABASE_URL", REAL_PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps(REAL_PROJECT_JWKS))
+    token_verification.reset_cache()
+    return REAL_PROJECT_JWKS
+
+
+# ---------- The real project's key set ----------
+
+
+def test_real_project_key_set_allows_es256_only():
+    assert allowed_algorithms(REAL_PROJECT_JWKS) == ["ES256"]
+
+
+def test_real_project_key_is_usable_for_verification():
+    key = jwk.construct(REAL_PROJECT_JWKS["keys"][0], "ES256")
+
+    assert key.to_pem().decode().startswith("-----BEGIN PUBLIC KEY-----")
+    assert key.to_dict()["crv"] == "P-256"
+
+
+def test_token_not_signed_by_the_real_project_key_is_rejected(real_project, other_signing_key):
+    token = es256_token(other_signing_key, kid=REAL_KID, iss=REAL_ISSUER)
+
+    with pytest.raises(TokenError) as excinfo:
+        verify_supabase_jwt(token)
+
+    # The published key was loaded and the signature was checked against it.
+    assert "Signature verification failed" in str(excinfo.value.__cause__)
+
+
+@pytest.mark.parametrize("secret_of", ["pem", "jwk", "coordinates"])
+def test_real_project_key_set_rejects_hs256_confusion(real_project, secret_of):
+    jwk_dict = REAL_PROJECT_JWKS["keys"][0]
+    key = jwk.construct(jwk_dict, "ES256")
+    secret = {
+        "pem": key.to_pem(),
+        "jwk": json.dumps(jwk_dict).encode(),
+        "coordinates": (
+            base64.urlsafe_b64decode(jwk_dict["x"] + "==")
+            + base64.urlsafe_b64decode(jwk_dict["y"] + "==")
+        ),
+    }[secret_of]
+    token = hs256_token(secret, kid=REAL_KID, iss=REAL_ISSUER)
+
+    with pytest.raises(TokenError):
+        verify_supabase_jwt(token)
+
+    response = client.get("/scans/", headers=_auth(token))
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid token"}
+
+
+def test_real_project_key_set_rejects_an_unsigned_token(real_project):
+    response = client.get("/scans/", headers=_auth(unsigned_token(kid=REAL_KID, iss=REAL_ISSUER)))
+
+    assert response.status_code == 401
+
+
+# ---------- ES256 tokens through the API ----------
+
+
+@pytest.mark.parametrize("path", ["/scans/", "/jobs/", "/api/projects/"])
+def test_es256_token_is_accepted_by_protected_endpoints(supabase, es256_project, path):
+    response = client.get(path, headers=_auth(es256_token(es256_project)))
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_es256_claims_reach_the_api(supabase, es256_project):
+    payload = verify_supabase_jwt(es256_token(es256_project, email="analyst@example.com"))
+
+    assert payload["sub"] == "user-123"
+    assert payload["role"] == "authenticated"
+    assert payload["email"] == "analyst@example.com"
+
+
+def test_es256_token_with_an_at_hash_claim_is_accepted(supabase, es256_project):
+    response = client.get("/scans/", headers=_auth(es256_token(es256_project, at_hash="ignored")))
+
+    assert response.status_code == 200
+
+
+def test_es256_token_can_store_a_scan(supabase, es256_project):
+    token = es256_token(es256_project)
+
+    queued = client.post("/scans/demo", headers=_auth(token))
+    job = client.get(f"/jobs/{queued.json()['id']}", headers=_auth(token))
+    scan = client.get(f"/scans/{job.json()['scan_id']}", headers=_auth(token))
+
+    assert queued.status_code == 202
+    assert job.json()["status"] == "completed"
+    assert scan.status_code == 200
+    assert scan.json()["owner_id"] == "user-123"
+
+
+@pytest.mark.parametrize(
+    "make_token",
+    [
+        pytest.param(lambda key, other: es256_token(key, exp=int(time.time()) - 10), id="expired"),
+        pytest.param(lambda key, other: es256_token(key, nbf=int(time.time()) + 600), id="not-yet-valid"),
+        pytest.param(lambda key, other: es256_token(key, iss="https://evil.example/auth/v1"), id="wrong-issuer"),
+        pytest.param(lambda key, other: es256_token(key, aud="anon"), id="wrong-audience"),
+        pytest.param(lambda key, other: es256_token(key, drop=("exp",)), id="no-expiry"),
+        pytest.param(lambda key, other: es256_token(key, drop=("iss",)), id="no-issuer"),
+        pytest.param(lambda key, other: es256_token(other), id="forged-signature"),
+        pytest.param(lambda key, other: tamper_payload(es256_token(key), sub="user-456"), id="edited-payload"),
+    ],
+)
+def test_invalid_es256_tokens_are_rejected(supabase, es256_project, other_signing_key, make_token):
+    token = make_token(es256_project, other_signing_key)
+
+    response = client.get("/scans/", headers=_auth(token))
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid token"}
+    with pytest.raises(TokenError):
+        verify_token(token)
+
+
+def test_token_without_a_subject_is_rejected(supabase, es256_project):
+    response = client.get("/scans/", headers=_auth(es256_token(es256_project, drop=("sub",))))
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Token missing 'sub' claim"}
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["", "   ", "abc", "a.b.c", "not.a.token", "eyJhbGciOiJFUzI1NiJ9.e30", "Bearer abc"],
+)
+def test_malformed_tokens_are_rejected(supabase, es256_project, token):
+    assert client.get("/scans/", headers=_auth(token)).status_code == 401
+    with pytest.raises(TokenError):
+        verify_token(token)
+
+
+def test_confused_algorithm_is_rejected_not_crashed(es256_project):
+    public_pem = jwk.construct(es256_project.to_pem().decode(), "ES256").public_key().to_pem()
+    token = hs256_token(public_pem)
+
+    # python-jose raises a JWKError for this token, which is not a JWTError.
+    response = client.get("/scans/", headers=_auth(token))
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid token"}
+    with pytest.raises(TokenError):
+        verify_token(token)
+
+
+def test_unsigned_token_is_rejected(supabase, es256_project):
+    assert client.get("/scans/", headers=_auth(unsigned_token())).status_code == 401
+
+
+def test_auth_and_data_client_judge_tokens_identically(es256_project, other_signing_key):
+    public_pem = jwk.construct(es256_project.to_pem().decode(), "ES256").public_key().to_pem()
+    cases = {
+        "valid": (es256_token(es256_project), True),
+        "expired": (es256_token(es256_project, exp=int(time.time()) - 10), False),
+        "wrong issuer": (es256_token(es256_project, iss="https://evil.example/auth/v1"), False),
+        "wrong audience": (es256_token(es256_project, aud="anon"), False),
+        "forged": (es256_token(other_signing_key), False),
+        "confused algorithm": (hs256_token(public_pem), False),
+        "unsigned": (unsigned_token(), False),
+    }
+
+    for label, (token, valid) in cases.items():
+        outcomes = []
+        for verifier in (verify_supabase_jwt, verify_token):
+            try:
+                verifier(token)
+                outcomes.append("accepted")
+            except TokenError:
+                outcomes.append("rejected")
+        expected = ["accepted", "accepted"] if valid else ["rejected", "rejected"]
+        assert outcomes == expected, label
+
+
+# ---------- Loading the key set ----------
+
+
+def test_key_set_is_fetched_from_supabase_and_cached(monkeypatch):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    token_verification.reset_cache()
+    calls = []
+
+    def fake_get(url, timeout=None):
+        calls.append((url, timeout))
+        return _jwks_response(url, REAL_PROJECT_JWKS)
+
+    monkeypatch.setattr(token_verification.httpx, "get", fake_get)
+
+    assert get_jwks() == REAL_PROJECT_JWKS
+    assert get_jwks() == REAL_PROJECT_JWKS
+
+    assert calls == [(f"{PROJECT_URL}/auth/v1/.well-known/jwks.json", 5.0)]
+
+
+def test_key_set_is_fetched_again_after_the_cache_expires(monkeypatch):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setattr(token_verification, "JWKS_CACHE_TTL_SECONDS", 0)
+    token_verification.reset_cache()
+    calls = []
+
+    def fake_get(url, timeout=None):
+        calls.append(url)
+        return _jwks_response(url, REAL_PROJECT_JWKS)
+
+    monkeypatch.setattr(token_verification.httpx, "get", fake_get)
+
+    get_jwks()
+    get_jwks()
+
+    assert len(calls) == 2
+
+
+def test_unknown_key_id_triggers_one_more_fetch(monkeypatch, signing_key, other_signing_key):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    token_verification.reset_cache()
+    responses = [
+        {"keys": [public_jwk(signing_key)]},
+        {"keys": [public_jwk(signing_key), public_jwk(other_signing_key, kid="promoted-key")]},
+    ]
+
+    def fake_get(url, timeout=None):
+        return _jwks_response(url, responses.pop(0))
+
+    monkeypatch.setattr(token_verification.httpx, "get", fake_get)
+
+    # A signing key that was promoted after the cache was filled.
+    payload = verify_supabase_jwt(es256_token(other_signing_key, kid="promoted-key"))
+
+    assert payload["sub"] == "user-123"
+    assert responses == []
+
+
+def test_promoted_key_is_picked_up_by_concurrent_requests(
+    monkeypatch, signing_key, other_signing_key
+):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    token_verification.reset_cache()
+    responses = [
+        {"keys": [public_jwk(signing_key)]},
+        {"keys": [public_jwk(signing_key), public_jwk(other_signing_key, kid="promoted-key")]},
+    ]
+    guard = threading.Lock()
+
+    def slow_get(url, timeout=None):
+        # Long enough for every request to have read the old key set first.
+        time.sleep(0.2)
+        with guard:
+            return _jwks_response(url, responses.pop(0))
+
+    monkeypatch.setattr(token_verification.httpx, "get", slow_get)
+    token = es256_token(other_signing_key, kid="promoted-key")
+    start = threading.Barrier(4)
+    outcomes = []
+
+    def verify():
+        start.wait()
+        try:
+            outcomes.append(verify_supabase_jwt(token)["sub"])
+        except TokenError as exc:
+            outcomes.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=verify) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # Every request is served with the promoted key, and the key set was
+    # fetched once at the start and once more after the promotion.
+    assert outcomes == ["user-123"] * 4
+    assert responses == []
+
+
+def test_unknown_key_ids_do_not_cause_repeated_fetches(monkeypatch, signing_key, other_signing_key):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    token_verification.reset_cache()
+    calls = []
+
+    def fake_get(url, timeout=None):
+        calls.append(url)
+        return _jwks_response(url, {"keys": [public_jwk(signing_key)]})
+
+    monkeypatch.setattr(token_verification.httpx, "get", fake_get)
+
+    with pytest.raises(TokenError) as first:
+        verify_supabase_jwt(es256_token(other_signing_key, kid="unknown-a"))
+    with pytest.raises(TokenError) as second:
+        verify_supabase_jwt(es256_token(other_signing_key, kid="unknown-b"))
+
+    # The tokens were refused because their signature did not match, not
+    # because the key set could not be loaded.
+    assert not isinstance(first.value, SigningKeysUnavailable)
+    assert not isinstance(second.value, SigningKeysUnavailable)
+    # One initial fetch and one refresh; the second unknown key id is refused
+    # without another fetch.
+    assert len(calls) == 2
+
+
+def test_signing_key_outage_is_a_server_error_not_an_invalid_token(monkeypatch):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    token_verification.reset_cache()
+
+    def unreachable(url, timeout=None):
+        raise httpx.ConnectError("no route to host")
+
+    monkeypatch.setattr(token_verification.httpx, "get", unreachable)
+
+    response = client.get("/scans/", headers=_auth("any-token"))
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Authentication is temporarily unavailable."}
+    with pytest.raises(SigningKeysUnavailable):
+        verify_token("any-token")
+
+
+def test_key_set_without_a_supported_key_is_a_server_error(monkeypatch):
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"keys": []}))
+    token_verification.reset_cache()
+
+    response = client.get("/scans/", headers=_auth("any-token"))
+
+    assert response.status_code == 503
+
+
+def test_unusable_key_set_document_is_rejected(monkeypatch):
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"not": "a key set"}))
+    token_verification.reset_cache()
+
+    with pytest.raises(SigningKeysUnavailable):
+        get_jwks()
+
+
+# ---------- Ownership and key isolation ----------
+
+
+def test_other_users_rows_stay_hidden_for_es256_tokens(supabase, es256_project):
+    owner = es256_token(es256_project)
+    other = es256_token(es256_project, sub="user-456")
+
+    queued = client.post("/scans/demo", headers=_auth(owner))
+    scan_id = client.get(f"/jobs/{queued.json()['id']}", headers=_auth(owner)).json()["scan_id"]
+
+    assert client.get("/scans/", headers=_auth(other)).json() == []
+    assert client.get(f"/scans/{scan_id}", headers=_auth(other)).status_code == 404
+    assert client.delete(f"/scans/{scan_id}", headers=_auth(other)).status_code == 404
+    assert len(supabase.tables["scans"]) == 1
+
+
+def test_user_requests_never_carry_the_service_role_key(supabase, es256_project, monkeypatch):
+    service_key = "service-role-secret-value"
+    monkeypatch.setattr(supabase_client, "SUPABASE_SERVICE_KEY", service_key)
+    token = es256_token(es256_project)
+
+    queued = client.post("/scans/demo", headers=_auth(token))
+    listed = client.get("/scans/", headers=_auth(token))
+    jobs = client.get("/jobs/", headers=_auth(token))
+
+    assert queued.status_code == 202
+    assert listed.status_code == 200
+    assert jobs.status_code == 200
+    assert supabase.requests
+    for request in supabase.requests:
+        assert request["headers"]["apikey"] == ANON_KEY
+        assert request["headers"]["Authorization"] == f"Bearer {token}"
+        assert service_key not in json.dumps(request)
+    assert service_key not in listed.text
+    assert service_key not in jobs.text

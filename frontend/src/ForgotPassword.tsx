@@ -1,5 +1,8 @@
-import React, { useState } from "react";
-import { supabase } from "./supabase";
+import { useState, type FormEvent } from "react";
+
+import { AuthLayout } from "./components/AuthLayout";
+import { errorMessage } from "./api";
+import { supabase, isSupabaseConfigured, SUPABASE_SETUP_MESSAGE } from "./supabase";
 
 export const ForgotPassword = ({ onSwitch }: { onSwitch: (view: string) => void }) => {
   const [email, setEmail] = useState("");
@@ -7,8 +10,12 @@ export const ForgotPassword = ({ onSwitch }: { onSwitch: (view: string) => void 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!supabase) {
+      setError(SUPABASE_SETUP_MESSAGE);
+      return;
+    }
     setLoading(true);
     setError("");
     setMessage("");
@@ -18,35 +25,58 @@ export const ForgotPassword = ({ onSwitch }: { onSwitch: (view: string) => void 
       });
       if (err) throw err;
       setMessage("Check your email for a reset link.");
-    } catch (e:any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(errorMessage(e, "Could not send the reset link. Please try again."));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="card" style={{ maxWidth: 400, margin: "80px auto" }}>
-      <h2 style={{ marginBottom: 12, color: "var(--accent)" }}>Forgot Password</h2>
-      <form onSubmit={handleSubmit}>
-        <div style={{ marginBottom: 12 }}>
+    <AuthLayout
+      title="Forgot Password"
+      subtitle="Enter your email address and we will send you a link to choose a new password."
+    >
+      <form className="auth__form" onSubmit={handleSubmit}>
+        <label className="field">
+          <span className="label">Email</span>
           <input
+            className="input"
             placeholder="Email"
             type="email"
             value={email}
-            onChange={e => setEmail(e.target.value)}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
             required
           />
-        </div>
-        {error && <p style={{ color: "var(--error)" }}>{error}</p>}
-        {message && <p style={{ color: "var(--success)" }}>{message}</p>}
-        <button type="submit" disabled={loading} style={{ width: "100%" }}>
+        </label>
+        {!isSupabaseConfigured && <p className="alert alert--error">{SUPABASE_SETUP_MESSAGE}</p>}
+        {error && (
+          <p className="alert alert--error" role="alert">
+            {error}
+          </p>
+        )}
+        {message && (
+          <p className="alert alert--success" role="status">
+            {message}
+          </p>
+        )}
+        <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={loading}>
           {loading ? "Sending…" : "Send Reset Link"}
         </button>
       </form>
-      <div style={{ marginTop: 12, textAlign: "center", fontSize: 13, color: "var(--muted)" }}>
-        <a href="#" onClick={e=>{e.preventDefault();onSwitch('login');}} style={{ color: "var(--accent)" }}>Back to Login</a>
+
+      <div className="auth__links">
+        <a
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            onSwitch("login");
+          }}
+        >
+          Back to Login
+        </a>
       </div>
-    </div>
+    </AuthLayout>
   );
 };
