@@ -86,6 +86,26 @@ function Message({ message }: { message: LeonMessage }) {
   );
 }
 
+// Shown while the API is answering. It is a waiting state only: three dots
+// and a short label in an ordinary Leon bubble, with no text of its own, so
+// nothing is streamed or invented. The page renders one while the single
+// request in flight is pending, so a second one cannot appear.
+function ThinkingIndicator() {
+  return (
+    <div className="leon__message leon__message--assistant" role="status">
+      <div className="leon__role">Leon</div>
+      <div className="leon__bubble leon__typing">
+        <span className="leon__typing-dots" aria-hidden="true">
+          <span className="leon__typing-dot" />
+          <span className="leon__typing-dot" />
+          <span className="leon__typing-dot" />
+        </span>
+        <span className="leon__typing-label">Leon is thinking…</span>
+      </div>
+    </div>
+  );
+}
+
 // Leon AI: a conversation with the cybersecurity and networking assistant.
 // The page only talks to the authenticated /api/leon routes; it never sends a
 // user id, and the server decides whose data may be used.
@@ -98,6 +118,10 @@ export function LeonPage() {
   const [loadError, setLoadError] = useState("");
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  // True only while the chat request itself is pending. It is separate from
+  // `sending`, which also stays true while a failed request's status is
+  // refreshed, so the indicator ends the moment the request has answered.
+  const [thinking, setThinking] = useState(false);
   const [sendError, setSendError] = useState("");
   const [retryText, setRetryText] = useState("");
   const [clearing, setClearing] = useState(false);
@@ -145,7 +169,7 @@ export function LeonPage() {
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, sending]);
+  }, [messages, thinking]);
 
   // A question can only be sent while the user allows their messages to go
   // to the provider. Without that permission the API would refuse it, so the
@@ -159,13 +183,19 @@ export function LeonPage() {
     if (!message || sendingRef.current || !canSend) return;
     sendingRef.current = true;
     setSending(true);
+    setThinking(true);
     setSendError("");
     setRetryText("");
     try {
       const result = await askLeon(token, message, chatTimeoutMs(status));
+      // The answer and the end of the waiting state arrive in one render.
+      setThinking(false);
       setMessages((current) => [...current, result.user_message, result.reply]);
       setInput("");
     } catch (error) {
+      // The request has failed, so the indicator goes at once, even though
+      // the status may still be refreshed below.
+      setThinking(false);
       // The question stays in the box, so it can be sent again as it is.
       setSendError(errorMessage(error, "Leon could not answer. Please try again."));
       setRetryText(message);
@@ -323,12 +353,7 @@ export function LeonPage() {
             {messages.map((message) => (
               <Message key={message.id} message={message} />
             ))}
-            {sending ? (
-              <div className="leon__message leon__message--assistant" role="status">
-                <div className="leon__role">Leon</div>
-                <div className="leon__bubble leon__typing">Leon is thinking…</div>
-              </div>
-            ) : null}
+            {thinking ? <ThinkingIndicator /> : null}
           </div>
 
           {messages.length === 0 ? (

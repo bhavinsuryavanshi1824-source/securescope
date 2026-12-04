@@ -1130,9 +1130,78 @@
   background: linear-gradient(135deg, rgba(31, 182, 255, 0.16), rgba(124, 92, 255, 0.14));
 }
 
+/* Leon is waiting for the provider. It is a waiting state only: three dots
+   and a short label in an ordinary Leon bubble, with no text of its own. */
 .leon__typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
   color: var(--text-muted);
-  font-style: italic;
+  font-size: 13.5px;
+  animation: leon-thinking-in var(--dur-base) var(--ease-standard) both;
+}
+
+.leon__typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.leon__typing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.4;
+  animation: leon-thinking-dot 1.2s var(--ease-standard) infinite;
+}
+
+.leon__typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.leon__typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes leon-thinking-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.4;
+    transform: translateY(0);
+  }
+
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes leon-thinking-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Without motion the dots are simply still, and the label still says what
+   is happening. */
+@media (prefers-reduced-motion: reduce) {
+  .leon__typing {
+    animation: none;
+  }
+
+  .leon__typing-dot {
+    animation: none;
+    opacity: 0.7;
+  }
 }
 
 .leon__evidence {
