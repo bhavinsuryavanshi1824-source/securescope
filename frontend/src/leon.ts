@@ -42,7 +42,7 @@ export type LeonStatus = {
   // True when the AI provider is outside the SecureScope deployment.
   external: boolean;
   // Which provider's data-handling terms the interface can describe.
-  provider_terms: "gemini" | null;
+  provider_terms: "groq" | "ollama" | null;
   consent: LeonConsentState;
   limits: {
     max_message_chars: number;
@@ -76,6 +76,25 @@ export class LeonConsentRequired extends Error {
   }
 }
 
+// The API answers 502 with one of these codes when the AI provider could not
+// produce an answer. The wording sent with them is written for the user (for
+// example, that Ollama is not running), so the Leon page shows it instead of
+// the general "the backend could not complete the request". An answer without
+// one of these codes is never shown, whatever it says.
+const PROVIDER_FAILURE_CODES = new Set([
+  "leon_provider_failed",
+  "leon_provider_unavailable",
+  "leon_provider_model_missing",
+  "leon_provider_timeout",
+]);
+
+export class LeonProviderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LeonProviderError";
+  }
+}
+
 // The Leon routes sit under /api, which is already forwarded to the API.
 export const getLeonStatus = (token: string | null) =>
   apiRequest<LeonStatus>(token, "/api/leon/status");
@@ -100,6 +119,17 @@ export const askLeon = async (token: string | null, message: string, timeoutMs: 
   } catch (error) {
     // On this route 403 means only one thing: message sending is not allowed.
     if (error instanceof ApiError && error.status === 403) throw new LeonConsentRequired();
+    // A provider failure the API described for the user. Nothing was stored,
+    // so the question is still in the box and can be sent again.
+    if (
+      error instanceof ApiError &&
+      error.status === 502 &&
+      error.code !== null &&
+      PROVIDER_FAILURE_CODES.has(error.code) &&
+      error.detail
+    ) {
+      throw new LeonProviderError(error.detail);
+    }
     throw error;
   }
 };

@@ -35,54 +35,156 @@ root (loaded by `backend/app/supabase_client.py`). It does not read `frontend/.e
 
 #### Leon AI (optional, backend only)
 
-Leon is the assistant behind **Leon AI** in the application. It is off until
-`LEON_API_BASE_URL` and `LEON_MODEL` are both set. Until then `GET
-/api/leon/status` reports `configured: false` with a setup message, `POST
-/api/leon/chat` answers `503`, and no data is sent to any AI provider.
+Leon is the assistant behind **Leon AI** in the application. It is off until it
+has an address and a model. Until then `GET /api/leon/status` reports
+`configured: false` with a setup message, `POST /api/leon/chat` answers `503`,
+and no data is sent to any AI provider. `LEON_PROVIDER` says which provider is
+configured: `ollama` for a local Ollama server, `groq` for Groq, or `auto` (the
+default) when the provider is worked out from the address, as in earlier
+versions. An unknown value leaves Leon off and the setup message says so.
 
 The backend calls one OpenAI-compatible endpoint, `POST
-{LEON_API_BASE_URL}/chat/completions`. Every variable below is read by the
-backend only: none of them is embedded in the frontend bundle, and the API
-never returns the key or the provider's address to the browser. Setting them on
-a production host changes its configuration and **needs approval**.
+{LEON_API_BASE_URL}/chat/completions`, whatever the provider. Every variable
+below is read by the backend only: none of them is embedded in the frontend
+bundle, and the API never returns the key or the provider's address to the
+browser. Setting them on a production host changes its configuration and
+**needs approval**.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `LEON_API_BASE_URL` | yes, for Leon | Base address of the OpenAI-compatible API, without `/chat/completions`. Must start with `http://` or `https://`. |
-| `LEON_MODEL` | yes, for Leon | Model id the provider should use. Take it from the provider's current model list; do not copy an old name. |
-| `LEON_API_KEY` | for a hosted provider | Sent as `Authorization: Bearer …`. Leave unset for a local model that needs none. Keep it in the host's secret store and never commit it. |
-| `LEON_PROVIDER_LABEL` | no | Name shown to users. Without it users see `Google Gemini` for Google's Gemini API, `Local model` for a local address or `Hosted provider` otherwise. The provider's address is never shown. |
+| `LEON_PROVIDER` | no | `ollama`, `groq` or `auto`. `auto` (unset) keeps the earlier behaviour: `api.groq.com` is Groq, any other address is a generic hosted or local provider. With `ollama`, the two variables below fall back to Ollama's own defaults. |
+| `LEON_API_BASE_URL` | yes, except for `ollama` | Base address of the OpenAI-compatible API, without `/chat/completions`. Must start with `http://` or `https://`. With `LEON_PROVIDER=ollama` and nothing set: `http://127.0.0.1:11434/v1`. |
+| `LEON_MODEL` | yes, except for `ollama` | Model id the provider should use. Take it from the provider's current model list; do not copy an old name. With `LEON_PROVIDER=ollama` and nothing set: `llama3.2:3b`. |
+| `LEON_API_KEY` | for a hosted provider | Sent as `Authorization: Bearer …`. Leave unset for Ollama, which needs none: no header is sent when it is empty. Keep it in the host's secret store and never commit it. |
+| `LEON_PROVIDER_LABEL` | no | Name shown to users. Without it users see `Ollama (Local)` for Ollama, `Groq` for Groq, `Local model` for another local address or `Hosted provider` otherwise. The provider's address is never shown. |
 | `LEON_EXTERNAL` | no | `1` or `true` when data sent to the provider leaves the deployment, `0` or `false` when it does not. By default a local address counts as inside and anything else as outside. |
 | `LEON_TIMEOUT_SECONDS` | no | Seconds allowed for one provider call. Default 30, clamped to 1–100. |
-| `LEON_MAX_OUTPUT_TOKENS` | no | Tokens the model may generate for one answer. Default 4096, clamped to 100–8192. Gemini models think before they answer and the thinking tokens count towards this limit. |
+| `LEON_MAX_OUTPUT_TOKENS` | no | Tokens the model may generate for one answer. Default 4096, clamped to 100–8192. Reasoning models such as OpenAI's gpt-oss on Groq think before they answer and the thinking tokens count towards this limit. |
 | `LEON_MAX_MESSAGE_CHARS` | no | Longest question a user may send. Default 4000, clamped to 100–20000. |
 | `LEON_MAX_REQUEST_BYTES` | no | Largest request body accepted. Default 16384, clamped to 1024–262144. |
 | `LEON_MAX_CONTEXT_CHARS` | no | Longest SecureScope summary added to a question. Default 6000, clamped to 500–50000. |
 | `LEON_MAX_HISTORY_MESSAGES` | no | Earlier messages sent along with a question. Default 12, clamped to 0–50. |
 | `LEON_RATE_LIMIT_PER_MINUTE` | no | Questions per user per minute. Default 20, clamped to 1–1000. |
 
-**Google Gemini.** The OpenAI-compatible address is
-`https://generativelanguage.googleapis.com/v1beta/openai/`, with the API key sent
-as a bearer token. SecureScope does not choose or hardcode a model. Before you
-set `LEON_MODEL`, look the model id up in Google's official model list
-(https://ai.google.dev/gemini-api/docs/models) and on that model's own page, and
-confirm that it is still listed and that its free or paid tier suits the
-deployment. Checked on 2026-12-04: `gemini-3.8-flash` was listed as a stable
-model with no announced shutdown date; Google's pages describe it as a
-previous-generation Flash model and point new projects to `gemini-4-hydrogen`
-or `gemini-3.5-flash-lite`, which are on the free and paid API tiers. A listing
-can change at any time, so verify it again when you configure the deployment.
-No request has been sent to Google from this project.
+**Groq.** The OpenAI-compatible address is `https://api.groq.com/openai/v1`,
+with the API key sent as a bearer token; keys are created at
+https://console.groq.com/keys. SecureScope does not choose or hardcode a model.
+Before you set `LEON_MODEL`, look the model id up in Groq's official model list
+(https://console.groq.com/docs/models) and confirm that the account may use it
+without a payment method. Checked on 2026-12-04: `openai/gpt-oss-120b` was
+listed under Groq's production models (131,072-token context, up to 65,536
+output tokens), and the rate-limit page
+(https://console.groq.com/docs/rate-limits) listed 30 requests per minute, 1,000
+requests per day, 8,000 tokens per minute and 200,000 tokens per day for it.
+That page's wording about which plan the table belongs to is ambiguous, so read
+the account's own limits at https://console.groq.com/settings/limits before you
+rely on them. A listing can change at any time, so verify it again when you
+configure the deployment. No request has been sent to Groq from this project.
 
-Google's compatibility layer is documented as beta and silently ignores
-parameters it does not support. The adapter sends `model`, `messages` (system,
-user and assistant roles), `temperature`, `max_tokens` and `stream: false`.
-Google's Gemini API page does not list `temperature` and `max_tokens`; Google's
-Chat Completions documentation for Gemini models does. If the provider ignored
-`max_tokens`, the output limit would not be enforced. With a free-tier key
-Google may use prompts and responses to improve its products and have people
-review them: Settings → Privacy and the Leon AI page say so next to the two
-sharing switches.
+The adapter sends `model`, `messages` (system, user and assistant roles),
+`temperature` 0.2, `max_tokens` and `stream: false`, all of which Groq
+documents; `max_tokens` is marked deprecated in favour of
+`max_completion_tokens` but is still accepted. For `openai/gpt-oss-120b` and
+`openai/gpt-oss-20b`, the two models for which Groq documents
+`reasoning_effort`, it also sends `reasoning_format: hidden` and
+`reasoning_effort: low`, so the answer text holds the final answer only and the
+reasoning stays short; any other model receives the plain request. Groq answers `400` to `messages[].name`,
+`logprobs`, `logit_bias`, `top_logprobs` and `n` other than 1; the adapter
+sends none of them. The limits are per organization. When one is exceeded Groq
+answers `429`, the user is told to wait, and nothing is stored. The
+tokens-per-minute limit counts the question, the conversation, any scan summary
+and the answer together, so a lower `LEON_MAX_OUTPUT_TOKENS` leaves more room
+for the rest.
+
+Groq's Services Agreement says that what is sent and generated is not used to
+train or fine-tune models unless the customer gives permission, and its data
+page (https://console.groq.com/docs/your-data) says inference requests are not
+retained by default but may be logged for up to 30 days for reliability and
+abuse monitoring unless Zero Data Retention is switched on. Settings → Privacy
+and the Leon AI page describe this next to the two sharing switches and link
+Groq's data page, Services Agreement, Acceptable Use & Responsible AI Policy
+and privacy policy.
+
+**Ollama (local).** Ollama serves an OpenAI-compatible API on the computer it
+runs on: base address `http://127.0.0.1:11434/v1`, endpoint
+`/chat/completions`. It needs no API key; with `LEON_API_KEY` empty Leon sends
+no `Authorization` header. `LEON_PROVIDER=ollama` supplies that address and
+the model `llama3.2:3b` when `LEON_API_BASE_URL` and `LEON_MODEL` are not set,
+and names the provider `Ollama (Local)`; both variables can be set to use
+another machine or another model. Ollama accepts the parameters the adapter
+sends (`model`, `messages`, `temperature`, `max_tokens`, `stream`). Checked on
+2026-12-04 against Ollama's OpenAI-compatibility page
+(https://docs.ollama.com/api/openai-compatibility) and the server's source: a
+model that is not installed is answered with `404`, which Leon reports as
+"the model is missing" with the `ollama pull` command to run. Leon makes one
+request, to the configured address, and has no fallback provider: a local
+failure is never answered by a hosted model.
+
+The Ollama application must be running for Leon to use it. With Ollama
+stopped the connection is refused, and Leon answers `502` with a message that
+says so. The Privacy information on the Leon page and under Settings → Privacy
+then says that the model runs locally, that requests are not intentionally sent
+to an external AI provider, and that sign-in and the database still use the
+configured Supabase services. A model whose name ends in `:cloud` is run by
+Ollama's servers even when the address is local, so use a model downloaded to
+the machine when the request must stay on it. The first question after a start
+can take longer while the model loads; `LEON_TIMEOUT_SECONDS` (up to 100)
+gives it more time, and a lower `LEON_MAX_OUTPUT_TOKENS` (for example 1024)
+keeps answers short on a computer without a GPU.
+
+##### Ollama on Windows, with the backend on the same PC
+
+Render cannot reach Ollama on a Windows PC through `127.0.0.1`: that address
+means "this computer" for whoever makes the request, so a backend on Render
+would look for Ollama on Render's own machine. Local Ollama testing therefore
+needs the backend running on the same PC.
+
+1. Install Ollama from https://ollama.com/download/windows.
+2. Open PowerShell.
+3. Download the model:
+
+   ```powershell
+   ollama pull llama3.2:3b
+   ```
+
+4. Verify Ollama:
+
+   ```powershell
+   ollama list
+   ```
+
+5. Start the model:
+
+   ```powershell
+   ollama run llama3.2:3b
+   ```
+
+6. Configure the backend `.env` in the project root with the Ollama settings:
+
+   ```
+   LEON_PROVIDER=ollama
+   LEON_API_BASE_URL=http://127.0.0.1:11434/v1
+   LEON_MODEL=llama3.2:3b
+   LEON_API_KEY=
+   LEON_PROVIDER_LABEL=Ollama (Local)
+   LEON_EXTERNAL=false
+   ```
+
+   `LEON_PROVIDER=ollama` on its own gives the same address and model; the
+   other lines are written out so they can be changed. Keep the Supabase
+   variables already in `.env`: sign-in and the database still need them.
+
+7. Restart FastAPI from the project root, with the virtual environment active:
+
+   ```powershell
+   .\.venv\Scripts\python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+   ```
+
+8. Sign in to SecureScope and test Leon. Run the frontend on the same PC
+   (`cd frontend`, `npm run dev`, then open http://localhost:5173): the dev
+   server forwards `/api` to `http://127.0.0.1:8000`. On the Leon page, turn on
+   "Send my chat messages and conversation history to the AI provider" and ask
+   a question. Privacy information should show "Local model (Ollama)".
 
 **Privacy controls.** Leon makes no request to the provider until the signed-in
 user allows it. The user allows two separate things, each with its own switch on
@@ -150,6 +252,17 @@ setup message instead of a login page.
    versions of them, so record the exact build command and, when a build has to
    be repeatable, the output of `pip freeze`.
 
+   One transitive dependency is constrained: `opentelemetry-api>=1.44.0,<1.46`.
+   FastAPI 0.165.1 requires `opentelemetry-api>=1.44.0` with no upper bound and
+   calls its `get_logger` with positional arguments. `1.46.0` made those
+   arguments keyword-only, so with it every request fails with
+   `TypeError: get_logger() takes 1 positional argument but 3 positional
+   arguments …`. Reproduced on 2026-12-04 in a clean environment, on a minimal
+   FastAPI app and on this API: `1.46.0` fails, and `1.44.0`, `1.45.0`, `1.45.1`,
+   `1.45.2` and `1.45.3` all answer `GET /health` with `200`. No other package
+   was changed. Remove the constraint only after a newer FastAPI that works with
+   the newer `opentelemetry-api` has been tested.
+
 2. Provide `SUPABASE_URL` and `SUPABASE_ANON_KEY` through the host's secret store
    or a `.env` file that only the service user can read.
 
@@ -199,6 +312,13 @@ origin is therefore refused by the browser. Two ways out:
 - The report and project endpoints answer a failure with the status that
   matches it and a fixed message. The database's own wording and the traceback
   are written to the server log only.
+- Leon logs a provider failure as `Leon provider failure for user <id>: <status
+  or a fixed reason>` and a provider rate limit as `Leon provider rate limit
+  for user <id>`. The question, the answer, the provider's address and the key
+  are never written to the log. `httpx` logs `HTTP Request: POST <url>` at
+  `INFO` on its own logger; uvicorn's default configuration leaves the root
+  logger at `WARNING`, so that line is not printed unless the root level is
+  lowered.
 
 ## 4. Frontend build and hosting
 

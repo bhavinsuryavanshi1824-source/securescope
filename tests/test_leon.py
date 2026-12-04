@@ -21,8 +21,12 @@ from backend.app.leon.middleware import LeonBodyLimitMiddleware
 from backend.app.leon.providers import (
     OpenAICompatibleProvider,
     ProviderError,
+    ProviderModelNotFound,
     ProviderRateLimited,
+    ProviderTimeout,
+    ProviderUnavailable,
     build_provider,
+    groq_extra_body,
 )
 from backend.app.main import app
 from tests.test_jwt_verification import create_token
@@ -297,19 +301,19 @@ def test_the_output_limit_and_provider_terms_follow_the_configuration():
     assert default.max_output_tokens == leon_config.DEFAULT_MAX_OUTPUT_TOKENS
     assert default.provider_terms is None
 
-    gemini = leon_config.load_config(
+    groq = leon_config.load_config(
         {
-            "LEON_API_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai/",
-            "LEON_MODEL": "gemini-test-model",
+            "LEON_API_BASE_URL": "https://api.groq.com/openai/v1/",
+            "LEON_MODEL": "openai/gpt-oss-120b",
             "LEON_API_KEY": "secret-key-value",
             "LEON_MAX_OUTPUT_TOKENS": "99999",
         }
     )
-    assert gemini.configured is True
-    assert gemini.external is True
-    assert gemini.api_base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
-    assert gemini.provider_terms == "gemini"
-    assert gemini.max_output_tokens == leon_config.MAX_OUTPUT_TOKENS
+    assert groq.configured is True
+    assert groq.external is True
+    assert groq.api_base_url == "https://api.groq.com/openai/v1"
+    assert groq.provider_terms == "groq"
+    assert groq.max_output_tokens == leon_config.MAX_OUTPUT_TOKENS
 
     # A local model stays inside the deployment and has no terms to describe.
     local = leon_config.load_config(
@@ -319,20 +323,21 @@ def test_the_output_limit_and_provider_terms_follow_the_configuration():
     assert local.external is False
 
 
-def test_status_names_the_gemini_terms_only_when_gemini_is_configured(monkeypatch, user_token):
-    monkeypatch.setenv("LEON_API_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
-    monkeypatch.setenv("LEON_MODEL", "gemini-test-model")
+def test_status_names_the_groq_terms_only_when_groq_is_configured(monkeypatch, user_token):
+    monkeypatch.setenv("LEON_API_BASE_URL", "https://api.groq.com/openai/v1/")
+    monkeypatch.setenv("LEON_MODEL", "openai/gpt-oss-120b")
     monkeypatch.setenv("LEON_API_KEY", "secret-key-value")
 
     body = client.get("/api/leon/status", headers=_auth(user_token)).json()
     assert body["configured"] is True
-    assert body["provider_terms"] == "gemini"
+    assert body["provider_terms"] == "groq"
     assert body["external"] is True
     # The provider is named for the user without the operator setting a label,
     # so the disclosure shown before anything is sent says who receives it.
-    assert body["provider"] == "Google Gemini"
+    assert body["provider"] == "Groq"
+    assert body["model"] == "openai/gpt-oss-120b"
     assert "secret-key-value" not in str(body)
-    assert "generativelanguage.googleapis.com" not in str(body)
+    assert "api.groq.com" not in str(body)
 
     monkeypatch.setenv("LEON_API_BASE_URL", "https://api.example.test/v1")
     other = client.get("/api/leon/status", headers=_auth(user_token)).json()
@@ -967,14 +972,14 @@ def test_a_provider_failure_is_reported_without_details(configured, provider, us
 
 
 def test_the_providers_own_rate_limit_tells_the_user_to_wait(monkeypatch, user_token):
-    monkeypatch.setenv("LEON_API_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
-    monkeypatch.setenv("LEON_MODEL", "gemini-test-model")
+    monkeypatch.setenv("LEON_API_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("LEON_MODEL", "openai/gpt-oss-120b")
     monkeypatch.setenv("LEON_API_KEY", "secret-key-value")
     monkeypatch.setattr(
         "backend.app.leon.router.build_provider",
         lambda config: _provider_with(
             lambda request: httpx.Response(
-                429, json={"error": {"message": "Quota exceeded for quota metric"}}
+                429, json={"error": {"message": "Rate limit reached for model"}}
             )
         ),
     )
@@ -985,7 +990,7 @@ def test_the_providers_own_rate_limit_tells_the_user_to_wait(monkeypatch, user_t
     assert response.json()["detail"] == (
         "The AI provider is limiting requests right now. Please wait a moment and try again."
     )
-    assert "Quota" not in response.text
+    assert "Rate limit reached" not in response.text
     # Nothing is recorded, so the question can be asked again unchanged.
     assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
 
@@ -1026,39 +1031,47 @@ def test_the_adapter_sends_an_openai_compatible_request():
     ]
 
 
-def test_the_adapter_sends_the_gemini_request_format():
+def test_the_adapter_reads_a_groq_answer_and_ignores_its_extra_fields():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
         seen["headers"] = dict(request.headers)
         seen["json"] = json.loads(request.content)
-        # A Gemini-shaped answer, with fields the adapter must ignore.
+        # A Groq-shaped answer, with fields the adapter must ignore.
         return httpx.Response(
             200,
             json={
                 "id": "chatcmpl-1",
                 "object": "chat.completion",
                 "created": 1793000000,
-                "model": "gemini-test-model",
+                "model": "openai/gpt-oss-120b",
                 "choices": [
                     {
                         "index": 0,
                         "message": {
                             "role": "assistant",
                             "content": "Port 22 is SSH.",
-                            "reasoning_content": "The user asks about a port.",
+                            "reasoning": "The user asks about a port.",
                         },
                         "finish_reason": "stop",
                     }
                 ],
-                "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
+                "usage": {
+                    "prompt_tokens": 20,
+                    "completion_tokens": 8,
+                    "total_tokens": 28,
+                    "completion_tokens_details": {"reasoning_tokens": 5},
+                },
+                "x_groq": {"id": "req_01"},
+                "service_tier": "on_demand",
+                "system_fingerprint": "fp_1",
             },
         )
 
     provider = OpenAICompatibleProvider(
-        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-        model="gemini-test-model",
+        base_url="https://api.groq.com/openai/v1/",
+        model="openai/gpt-oss-120b",
         api_key="secret-key-value",
         timeout_seconds=5,
         client_factory=lambda: RealClient(transport=httpx.MockTransport(handler)),
@@ -1068,13 +1081,12 @@ def test_the_adapter_sends_the_gemini_request_format():
     )
 
     assert answer == "Port 22 is SSH."
-    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert seen["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert seen["headers"]["authorization"] == "Bearer secret-key-value"
     assert seen["headers"]["content-type"] == "application/json"
-    # Only standard OpenAI fields are sent, so the same adapter also works
-    # with a local model that has no Gemini extensions.
+    # Only documented Groq fields are sent, and none of the ones Groq rejects.
     assert seen["json"] == {
-        "model": "gemini-test-model",
+        "model": "openai/gpt-oss-120b",
         "messages": [
             {"role": "system", "content": "System rules."},
             {"role": "user", "content": "Explain this open port."},
@@ -1083,6 +1095,69 @@ def test_the_adapter_sends_the_gemini_request_format():
         "max_tokens": leon_config.DEFAULT_MAX_OUTPUT_TOKENS,
         "stream": False,
     }
+    for rejected in ("name", "logprobs", "logit_bias", "top_logprobs", "n", "store"):
+        assert rejected not in seen["json"]
+
+
+def test_groq_reasoning_parameters_are_sent_only_to_the_two_documented_models():
+    groq = leon_config.load_config(
+        {"LEON_API_BASE_URL": "https://api.groq.com/openai/v1", "LEON_MODEL": "openai/gpt-oss-120b"}
+    )
+    assert groq_extra_body(groq) == {"reasoning_format": "hidden", "reasoning_effort": "low"}
+    # The parameters are not copied when they are sent: one change to the
+    # constant changes every request.
+    groq_extra_body(groq)["reasoning_effort"] = "high"
+    assert groq_extra_body(groq)["reasoning_effort"] == "low"
+
+    smaller = leon_config.load_config(
+        {"LEON_API_BASE_URL": "https://api.groq.com/openai/v1", "LEON_MODEL": "openai/gpt-oss-20b"}
+    )
+    assert groq_extra_body(smaller) == {"reasoning_format": "hidden", "reasoning_effort": "low"}
+
+    # Groq documents a reasoning effort for the two GPT-OSS models only, so no
+    # other model is sent one.
+    for model in ("llama-3.1-8b-instant", "openai/gpt-oss-safeguard-20b", "qwen/qwen3.8-27b"):
+        other_groq_model = leon_config.load_config(
+            {"LEON_API_BASE_URL": "https://api.groq.com/openai/v1", "LEON_MODEL": model}
+        )
+        assert groq_extra_body(other_groq_model) is None, model
+
+    other_host = leon_config.load_config(
+        {"LEON_API_BASE_URL": "https://api.example.test/v1", "LEON_MODEL": "openai/gpt-oss-120b"}
+    )
+    assert groq_extra_body(other_host) is None
+
+    local = leon_config.load_config(
+        {"LEON_API_BASE_URL": "http://127.0.0.1:11434/v1", "LEON_MODEL": "gpt-oss:120b"}
+    )
+    assert groq_extra_body(local) is None
+
+    # Ollama serves gpt-oss models too, and does not know Groq's parameters.
+    ollama = leon_config.load_config(
+        {"LEON_PROVIDER": "ollama", "LEON_MODEL": "openai/gpt-oss-120b"}
+    )
+    assert ollama.provider_terms == "ollama"
+    assert groq_extra_body(ollama) is None
+
+
+def test_the_groq_reasoning_parameters_reach_the_provider(monkeypatch):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["json"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Ok"}}]})
+
+    monkeypatch.setattr(
+        "backend.app.leon.providers.httpx.Client",
+        lambda **kwargs: RealClient(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    config = leon_config.load_config(
+        {"LEON_API_BASE_URL": "https://api.groq.com/openai/v1", "LEON_MODEL": "openai/gpt-oss-120b"}
+    )
+
+    assert build_provider(config).complete("System.", []) == "Ok"
+    assert seen["json"]["reasoning_format"] == "hidden"
+    assert seen["json"]["reasoning_effort"] == "low"
 
 
 def test_the_configured_output_limit_reaches_the_provider(monkeypatch):
@@ -1098,8 +1173,8 @@ def test_the_configured_output_limit_reaches_the_provider(monkeypatch):
     )
     config = leon_config.load_config(
         {
-            "LEON_API_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai/",
-            "LEON_MODEL": "gemini-test-model",
+            "LEON_API_BASE_URL": "https://api.groq.com/openai/v1",
+            "LEON_MODEL": "openai/gpt-oss-120b",
             "LEON_API_KEY": "secret-key-value",
             "LEON_MAX_OUTPUT_TOKENS": "600",
         }
@@ -1135,6 +1210,7 @@ def test_the_adapter_works_without_a_key_for_a_local_model():
     "response",
     [
         httpx.Response(401, json={"error": {"message": "Incorrect API key provided: sk-live-123"}}),
+        httpx.Response(403, json={"error": {"message": "Access denied for model sk-live-123"}}),
         httpx.Response(500, text="internal error"),
         httpx.Response(200, json={"choices": []}),
         httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}),
@@ -1147,6 +1223,7 @@ def test_the_adapter_reports_a_failure_without_the_body(response):
 
     assert "sk-live-123" not in str(failed.value)
     assert "internal error" not in str(failed.value)
+    assert "Access denied" not in str(failed.value)
 
 
 def test_the_adapter_reports_an_unreachable_provider():
@@ -1159,17 +1236,291 @@ def test_the_adapter_reports_an_unreachable_provider():
     assert str(failed.value) == "The AI provider could not be reached."
 
 
-# ------------------------------------------------------- Gemini integration
+def test_the_adapter_reports_a_provider_timeout():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(ProviderTimeout) as failed:
+        _provider_with(handler).complete("System.", [])
+
+    assert str(failed.value) == "The AI provider did not answer in time."
 
 
-def test_gemini_integration_with_synthetic_scan_data(monkeypatch, supabase, user_token):
-    """The real adapter against a stand-in for Gemini's OpenAI-compatible
+def test_the_adapter_reports_a_refused_connection_as_unavailable():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with pytest.raises(ProviderUnavailable) as failed:
+        _provider_with(handler).complete("System.", [])
+
+    assert str(failed.value) == "The AI provider could not be reached."
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        # Ollama's answer for a model it does not have.
+        httpx.Response(404, json={"error": {"message": "model 'llama3.2:3b' not found", "type": "not_found_error"}}),
+        httpx.Response(404, json={"error": "model 'llama3.2:3b' not found, try pulling it first"}),
+    ],
+)
+def test_the_adapter_reports_a_missing_model_separately(response):
+    with pytest.raises(ProviderModelNotFound) as failed:
+        _provider_with(lambda request: response).complete("System.", [])
+
+    assert str(failed.value) == "The AI provider answered with status 404."
+    assert "llama3.2:3b" not in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(404, text="404 page not found"),
+        httpx.Response(404, json={"error": {"message": "Not Found"}}),
+        httpx.Response(400, json={"error": {"message": "model 'x' not found"}}),
+        httpx.Response(500, json={"error": {"message": "model 'x' not found"}}),
+    ],
+)
+def test_a_404_that_does_not_name_a_missing_model_stays_a_general_failure(response):
+    with pytest.raises(ProviderError) as failed:
+        _provider_with(lambda request: response).complete("System.", [])
+
+    assert not isinstance(failed.value, ProviderModelNotFound)
+
+
+def test_the_adapter_handles_a_groq_answer_that_is_not_a_text_message():
+    for response in (
+        httpx.Response(
+            200, json={"choices": [{"message": {"content": None, "reasoning": "hidden-thought"}}]}
+        ),
+        httpx.Response(200, json={"choices": [{"message": "not an object"}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": ["not", "text"]}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": "   "}}]}),
+        httpx.Response(200, json=["not", "an", "object"]),
+    ):
+        with pytest.raises(ProviderError) as failed:
+            _provider_with(lambda request: response).complete("System.", [])
+        assert "hidden-thought" not in str(failed.value)
+        assert "not an object" not in str(failed.value)
+
+
+# ------------------------------------------------- Groq response handling
+
+
+@pytest.fixture
+def groq(monkeypatch):
+    """Groq's documented settings and a provider that answers with ``response``.
+
+    Every test that uses it goes through the real routes and the real adapter
+    with a mock transport: nothing leaves the process.
+    """
+    monkeypatch.setenv("LEON_API_BASE_URL", "https://api.groq.com/openai/v1/")
+    monkeypatch.setenv("LEON_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.setenv("LEON_API_KEY", "gsk-test-key-not-a-real-key")
+
+    state = {"response": httpx.Response(200, json={"choices": [{"message": {"content": "Ok"}}]}), "seen": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        state["seen"].append(
+            {
+                "url": str(request.url),
+                "headers": dict(request.headers),
+                "json": json.loads(request.content),
+            }
+        )
+        if isinstance(state["response"], Exception):
+            raise state["response"]
+        return state["response"]
+
+    def groq_provider(config):
+        return OpenAICompatibleProvider(
+            base_url=config.api_base_url,
+            model=config.model,
+            api_key=config.api_key,
+            timeout_seconds=config.timeout_seconds,
+            max_output_tokens=config.max_output_tokens,
+            extra_body=groq_extra_body(config),
+            client_factory=lambda: RealClient(transport=httpx.MockTransport(handler)),
+        )
+
+    monkeypatch.setattr("backend.app.leon.router.build_provider", groq_provider)
+    return state
+
+
+def _groq_answer(content="Port 22 is SSH.", **extra):
+    return httpx.Response(
+        200,
+        json={
+            "id": "chatcmpl-groq-1",
+            "object": "chat.completion",
+            "created": 1793000000,
+            "model": "openai/gpt-oss-120b",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content, **extra},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
+            "x_groq": {"id": "req_01"},
+        },
+    )
+
+
+def test_a_mock_groq_answer_reaches_the_user_and_is_stored(groq, user_token):
+    groq["response"] = _groq_answer(reasoning="The user asks about a port.")
+
+    response = _ask(user_token, "What is port 22?")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply"]["content"] == "Port 22 is SSH."
+    assert body["evidence"] == "general"
+    # The reasoning Groq returns beside the answer is not shown and not stored.
+    assert "The user asks about a port." not in response.text
+    stored = client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"]
+    assert [message["content"] for message in stored] == ["What is port 22?", "Port 22 is SSH."]
+    # The key is in the header only, and nothing else the caller sent goes out.
+    sent = groq["seen"][-1]
+    assert sent["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert sent["headers"]["authorization"] == "Bearer gsk-test-key-not-a-real-key"
+    assert "gsk-test-key-not-a-real-key" not in json.dumps(sent["json"])
+    assert user_token not in json.dumps(sent["json"])
+    assert sent["json"]["model"] == "openai/gpt-oss-120b"
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_groq_rejects_the_key_or_the_request_without_leaking(groq, user_token, status_code):
+    groq["response"] = httpx.Response(
+        status_code,
+        json={"error": {"message": "Invalid API Key: gsk-test-key-not-a-real-key"}},
+    )
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Leon could not get an answer from the AI provider. Please try again."
+    )
+    assert response.json()["code"] == "leon_provider_failed"
+    assert "gsk-test-key-not-a-real-key" not in response.text
+    assert str(status_code) not in response.text
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+def test_groq_rate_limit_asks_the_user_to_wait(groq, user_token):
+    groq["response"] = httpx.Response(
+        429,
+        headers={"retry-after": "12"},
+        json={"error": {"message": "Rate limit reached for model openai/gpt-oss-120b"}},
+    )
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 429
+    assert response.json()["detail"] == (
+        "The AI provider is limiting requests right now. Please wait a moment and try again."
+    )
+    assert "Rate limit reached" not in response.text
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+def test_groq_timeout_is_reported_as_a_provider_failure(groq, user_token):
+    groq["response"] = httpx.ReadTimeout("timed out")
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Leon could not get an answer from the AI provider. Please try again."
+    )
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="<html>gateway</html>"),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": None, "reasoning": "only thought"}}]}),
+        httpx.Response(500, text="internal error"),
+    ],
+)
+def test_a_malformed_groq_answer_is_reported_safely(groq, user_token, response):
+    groq["response"] = response
+
+    result = _ask(user_token, "Hello")
+
+    assert result.status_code == 502
+    assert result.json()["detail"] == (
+        "Leon could not get an answer from the AI provider. Please try again."
+    )
+    assert "only thought" not in result.text
+    assert "gateway" not in result.text
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+def test_a_groq_failure_is_logged_without_the_key(groq, user_token, caplog):
+    groq["response"] = httpx.Response(
+        401, json={"error": {"message": "Invalid API Key: gsk-test-key-not-a-real-key"}}
+    )
+
+    with caplog.at_level("WARNING", logger="backend.app.leon.router"):
+        _ask(user_token, "Hello")
+
+    lines = [record.getMessage() for record in caplog.records]
+    assert any("Leon provider failure" in line and "status 401" in line for line in lines)
+    assert not any("gsk-test-key-not-a-real-key" in line for line in lines)
+
+
+def test_groq_consents_stay_independent(groq, supabase, user_token):
+    _seed_user_data(supabase)
+    assert client.get("/api/leon/status", headers=_auth(user_token)).json()["consent"] == {
+        "chat": False,
+        "data": False,
+    }
+
+    # Chat consent alone: the question is sent and no scan data is read.
+    _consent(user_token, chat=True)
+    first = _chat(user_token, "Explain my latest scan.")
+    assert first.status_code == 200
+    assert first.json()["evidence"] == "no_consent"
+    assert supabase.requests == []
+    assert "10.0.0.1" not in json.dumps(groq["seen"][-1]["json"])
+
+    # Data consent alone: no request reaches Groq at all.
+    _consent(user_token, chat=False, data=True)
+    refused = _chat(user_token, "Explain my latest scan.")
+    assert refused.status_code == 403
+    assert len(groq["seen"]) == 1
+    assert supabase.requests == []
+
+    # Both consents: the scan summary is sent, and only this user's data.
+    _consent(user_token, chat=True, data=True)
+    both = _chat(user_token, "Explain my latest scan.")
+    assert both.status_code == 200
+    assert both.json()["evidence"] == "securescope"
+    sent = json.dumps(groq["seen"][-1]["json"])
+    assert "10.0.0.1" in sent and "port 22 ssh" in sent
+    for hidden in ("192.0.2.9", "3389", "ms-wbt-server"):
+        assert hidden not in sent, hidden
+    for request in supabase.requests:
+        assert request["headers"]["Authorization"] == f"Bearer {user_token}"
+
+
+# ------------------------------------------------------- Groq integration
+
+
+def test_groq_integration_with_synthetic_scan_data(monkeypatch, supabase, user_token):
+    """The real adapter against a stand-in for Groq's OpenAI-compatible
     endpoint. The scan data is synthetic and nothing leaves the process."""
     own, foreign = _seed_user_data(supabase)
-    monkeypatch.setenv("LEON_API_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
-    monkeypatch.setenv("LEON_MODEL", "gemini-test-model")
+    monkeypatch.setenv("LEON_API_BASE_URL", "https://api.groq.com/openai/v1/")
+    monkeypatch.setenv("LEON_MODEL", "openai/gpt-oss-120b")
     monkeypatch.setenv("LEON_API_KEY", "test-key-not-a-real-key")
-    monkeypatch.setenv("LEON_PROVIDER_LABEL", "Google Gemini")
+    monkeypatch.setenv("LEON_PROVIDER_LABEL", "Groq")
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1184,7 +1535,7 @@ def test_gemini_integration_with_synthetic_scan_data(monkeypatch, supabase, user
                         "message": {
                             "role": "assistant",
                             "content": "Your only scan is of 10.0.0.1.",
-                            "reasoning_content": "One scan, one high-risk finding.",
+                            "reasoning": "One scan, one high-risk finding.",
                         },
                         "finish_reason": "stop",
                     }
@@ -1193,24 +1544,25 @@ def test_gemini_integration_with_synthetic_scan_data(monkeypatch, supabase, user
             },
         )
 
-    def gemini_provider(config):
+    def groq_provider(config):
         return OpenAICompatibleProvider(
             base_url=config.api_base_url,
             model=config.model,
             api_key=config.api_key,
             timeout_seconds=config.timeout_seconds,
             max_output_tokens=config.max_output_tokens,
+            extra_body=groq_extra_body(config),
             client_factory=lambda: RealClient(transport=httpx.MockTransport(handler)),
         )
 
-    monkeypatch.setattr("backend.app.leon.router.build_provider", gemini_provider)
+    monkeypatch.setattr("backend.app.leon.router.build_provider", groq_provider)
 
     status = client.get("/api/leon/status", headers=_auth(user_token)).json()
     assert status["configured"] is True
-    assert status["provider"] == "Google Gemini"
-    assert status["model"] == "gemini-test-model"
+    assert status["provider"] == "Groq"
+    assert status["model"] == "openai/gpt-oss-120b"
     assert status["external"] is True
-    assert status["provider_terms"] == "gemini"
+    assert status["provider_terms"] == "groq"
     assert status["consent"] == {"chat": False, "data": False}, "both are off until the user allows them"
     assert "test-key-not-a-real-key" not in json.dumps(status)
 
@@ -1235,9 +1587,9 @@ def test_gemini_integration_with_synthetic_scan_data(monkeypatch, supabase, user
     assert body["scans"] == [own["id"]]
     assert body["reply"]["content"] == "Your only scan is of 10.0.0.1."
     sent = json.dumps(seen["json"])
-    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert seen["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert seen["headers"]["authorization"] == "Bearer test-key-not-a-real-key"
-    assert seen["json"]["model"] == "gemini-test-model"
+    assert seen["json"]["model"] == "openai/gpt-oss-120b"
     assert seen["json"]["stream"] is False
     assert seen["json"]["max_tokens"] == leon_config.DEFAULT_MAX_OUTPUT_TOKENS
     assert "10.0.0.1" in sent and "port 22 ssh" in sent
@@ -1251,6 +1603,394 @@ def test_gemini_integration_with_synthetic_scan_data(monkeypatch, supabase, user
     assert supabase.requests
     for request in supabase.requests:
         assert request["headers"]["Authorization"] == f"Bearer {user_token}"
+
+
+# ------------------------------------------------------- Ollama (local)
+
+
+def test_ollama_is_configured_from_the_provider_alone():
+    """LEON_PROVIDER=ollama with nothing else: Ollama's own address and model,
+    no key, inside the deployment."""
+    config = leon_config.load_config({"LEON_PROVIDER": "ollama"})
+
+    assert config.configured is True
+    assert config.api_base_url == "http://127.0.0.1:11434/v1"
+    assert config.model == "llama3.2:3b"
+    assert config.api_key == ""
+    assert config.provider_label == "Ollama (Local)"
+    assert config.external is False
+    assert config.provider_terms == "ollama"
+    assert config.setup_message is None
+
+
+def test_ollama_address_model_label_and_key_can_be_overridden():
+    config = leon_config.load_config(
+        {
+            "LEON_PROVIDER": " Ollama ",
+            "LEON_API_BASE_URL": "http://192.0.2.5:11434/v1/",
+            "LEON_MODEL": "qwen2.5:7b",
+            "LEON_API_KEY": "placeholder-not-a-real-key",
+            "LEON_PROVIDER_LABEL": "Lab Ollama",
+            "LEON_EXTERNAL": "false",
+        }
+    )
+
+    assert config.configured is True
+    assert config.api_base_url == "http://192.0.2.5:11434/v1"
+    assert config.model == "qwen2.5:7b"
+    assert config.api_key == "placeholder-not-a-real-key"
+    assert config.provider_label == "Lab Ollama"
+    assert config.external is False, "the operator's answer is used"
+    assert config.provider_terms == "ollama"
+
+    # An Ollama address that cannot be used is still refused.
+    bad = leon_config.load_config({"LEON_PROVIDER": "ollama", "LEON_API_BASE_URL": "ftp://host/v1"})
+    assert bad.configured is False
+    assert "http://" in bad.setup_message
+
+
+def test_groq_selection_is_the_same_with_and_without_the_provider_variable():
+    settings = {
+        "LEON_API_BASE_URL": "https://api.groq.com/openai/v1/",
+        "LEON_MODEL": "openai/gpt-oss-120b",
+    }
+    for env in (settings, {"LEON_PROVIDER": "groq", **settings}):
+        config = leon_config.load_config(env)
+        assert config.configured is True, env
+        assert config.provider_terms == "groq", env
+        assert config.provider_label == "Groq", env
+        assert config.external is True, env
+
+    # Groq still needs its address and model.
+    bare = leon_config.load_config({"LEON_PROVIDER": "groq"})
+    assert bare.configured is False
+    assert "LEON_MODEL" in bare.setup_message
+
+    # An address Leon does not know is still a generic hosted provider, and a
+    # local address that is not declared as Ollama is still a generic local
+    # model: nothing is assumed about it.
+    hosted = leon_config.load_config(
+        {"LEON_API_BASE_URL": "https://api.example.test/v1", "LEON_MODEL": "m"}
+    )
+    assert hosted.provider_terms is None
+    assert hosted.provider_label == "Hosted provider"
+    local = leon_config.load_config(
+        {"LEON_API_BASE_URL": "http://127.0.0.1:11434/v1", "LEON_MODEL": "llama3.2:3b"}
+    )
+    assert local.provider_terms is None
+    assert local.provider_label == "Local model"
+    assert local.external is False
+
+
+def test_an_unknown_provider_is_not_configured(monkeypatch, supabase, user_token):
+    monkeypatch.setenv("LEON_PROVIDER", "some-other-service")
+    monkeypatch.setenv("LEON_API_BASE_URL", "https://api.example.test/v1")
+    monkeypatch.setenv("LEON_MODEL", "m")
+
+    body = client.get("/api/leon/status", headers=_auth(user_token)).json()
+    assert body["configured"] is False
+    assert "LEON_PROVIDER" in body["setup_message"]
+    assert body["provider_terms"] is None
+
+    chat = _chat(user_token, "Hello")
+    assert chat.status_code == 503
+    assert supabase.requests == []
+
+
+def _ollama_answer(content="Port 22 is SSH.", model="llama3.2:3b", **extra):
+    """An answer in the shape Ollama's OpenAI-compatible endpoint returns."""
+    return httpx.Response(
+        200,
+        json={
+            "id": "chatcmpl-ollama-1",
+            "object": "chat.completion",
+            "created": 1793000000,
+            "model": model,
+            "system_fingerprint": "fp_ollama",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content, **extra},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28},
+        },
+    )
+
+
+@pytest.fixture
+def ollama(monkeypatch):
+    """LEON_PROVIDER=ollama with nothing else, and a provider that answers with
+    ``response`` through the real adapter on a mock transport.
+
+    Nothing leaves the process: no request reaches a real Ollama server.
+    """
+    monkeypatch.setenv("LEON_PROVIDER", "ollama")
+    state = {"response": _ollama_answer(), "seen": [], "built": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        state["seen"].append(
+            {
+                "url": str(request.url),
+                "headers": dict(request.headers),
+                "json": json.loads(request.content),
+            }
+        )
+        if isinstance(state["response"], Exception):
+            raise state["response"]
+        return state["response"]
+
+    def ollama_provider(config):
+        state["built"].append(config)
+        return OpenAICompatibleProvider(
+            base_url=config.api_base_url,
+            model=config.model,
+            api_key=config.api_key,
+            timeout_seconds=config.timeout_seconds,
+            max_output_tokens=config.max_output_tokens,
+            extra_body=groq_extra_body(config),
+            client_factory=lambda: RealClient(transport=httpx.MockTransport(handler)),
+        )
+
+    monkeypatch.setattr("backend.app.leon.router.build_provider", ollama_provider)
+    return state
+
+
+def test_status_describes_ollama_without_its_address(ollama, user_token):
+    body = client.get("/api/leon/status", headers=_auth(user_token)).json()
+
+    assert body["configured"] is True
+    assert body["provider"] == "Ollama (Local)"
+    assert body["model"] == "llama3.2:3b"
+    assert body["external"] is False
+    assert body["provider_terms"] == "ollama"
+    assert body["consent"] == {"chat": False, "data": False}
+    for hidden in ("127.0.0.1", "11434", "http://"):
+        assert hidden not in str(body), hidden
+
+
+def test_a_mock_ollama_answer_reaches_the_user_and_is_stored(ollama, user_token):
+    response = _ask(user_token, "What is port 22?")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply"]["content"] == "Port 22 is SSH."
+    assert body["evidence"] == "general"
+    stored = client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"]
+    assert [message["content"] for message in stored] == ["What is port 22?", "Port 22 is SSH."]
+
+    sent = ollama["seen"][-1]
+    assert sent["url"] == "http://127.0.0.1:11434/v1/chat/completions"
+    # Ollama needs no key, and none is sent.
+    assert "authorization" not in sent["headers"]
+    assert sent["json"]["model"] == "llama3.2:3b"
+    assert sent["json"]["stream"] is False
+    assert sent["json"]["max_tokens"] == leon_config.DEFAULT_MAX_OUTPUT_TOKENS
+    assert sent["json"]["temperature"] == 0.2
+    assert sent["json"]["messages"][-1] == {"role": "user", "content": "What is port 22?"}
+    # No Groq-only parameter, and nothing of the caller's beyond the chat.
+    assert "reasoning_format" not in sent["json"]
+    assert "reasoning_effort" not in sent["json"]
+    assert user_token not in json.dumps(sent["json"])
+
+
+def test_a_missing_ollama_model_tells_the_user_how_to_install_it(ollama, user_token):
+    ollama["response"] = httpx.Response(
+        404,
+        json={
+            "error": {
+                "message": "model 'llama3.2:3b' not found",
+                "type": "not_found_error",
+                "param": None,
+                "code": None,
+            }
+        },
+    )
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 502
+    body = response.json()
+    assert body["code"] == "leon_provider_model_missing"
+    assert "ollama pull llama3.2:3b" in body["detail"]
+    # Ollama's own wording is not passed on.
+    assert "not_found_error" not in response.text
+    assert "404" not in response.text
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+def test_ollama_not_running_is_reported_as_unavailable(ollama, user_token):
+    ollama["response"] = httpx.ConnectError("[Errno 111] Connection refused")
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 502
+    body = response.json()
+    assert body["code"] == "leon_provider_unavailable"
+    assert "Ollama" in body["detail"] and "running" in body["detail"]
+    for hidden in ("127.0.0.1", "11434", "Connection refused", "Errno"):
+        assert hidden not in response.text, hidden
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+def test_an_ollama_timeout_tells_the_user_to_wait(ollama, user_token):
+    ollama["response"] = httpx.ReadTimeout("timed out")
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 502
+    body = response.json()
+    assert body["code"] == "leon_provider_timeout"
+    assert "in time" in body["detail"]
+    assert "timed out" not in response.text
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="<html>not the API</html>"),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": None, "reasoning": "only thought"}}]}),
+        httpx.Response(500, text="internal error"),
+        # A path that is not Ollama's OpenAI-compatible one.
+        httpx.Response(404, text="404 page not found"),
+    ],
+)
+def test_a_malformed_ollama_answer_is_reported_safely(ollama, user_token, response):
+    ollama["response"] = response
+
+    result = _ask(user_token, "Hello")
+
+    assert result.status_code == 502
+    body = result.json()
+    assert body["code"] == "leon_provider_failed"
+    assert "Ollama" in body["detail"]
+    for hidden in ("only thought", "not the API", "internal error", "page not found"):
+        assert hidden not in result.text, hidden
+    assert client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"] == []
+
+
+def test_a_failing_ollama_is_not_replaced_by_another_provider(ollama, monkeypatch, user_token):
+    """No fallback: one attempt, to the configured local address, and the
+    answer says so. No other provider is built and no other address is used."""
+
+    def no_real_client(**kwargs):
+        raise AssertionError("a real HTTP client was created for another provider")
+
+    monkeypatch.setattr("backend.app.leon.providers.httpx.Client", no_real_client)
+    ollama["response"] = httpx.ConnectError("[Errno 111] Connection refused")
+
+    response = _ask(user_token, "Hello")
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "leon_provider_unavailable"
+    assert len(ollama["built"]) == 1
+    assert ollama["built"][0].provider_terms == "ollama"
+    assert [request["url"] for request in ollama["seen"]] == [
+        "http://127.0.0.1:11434/v1/chat/completions"
+    ]
+
+
+def test_ollama_consents_stay_independent(ollama, supabase, user_token):
+    _seed_user_data(supabase)
+    assert client.get("/api/leon/status", headers=_auth(user_token)).json()["consent"] == {
+        "chat": False,
+        "data": False,
+    }
+
+    # Chat consent alone: the question is sent and no scan data is read.
+    _consent(user_token, chat=True)
+    first = _chat(user_token, "Explain my latest scan.")
+    assert first.status_code == 200
+    assert first.json()["evidence"] == "no_consent"
+    assert supabase.requests == []
+    assert "10.0.0.1" not in json.dumps(ollama["seen"][-1]["json"])
+
+    # Data consent alone: no request reaches Ollama at all.
+    _consent(user_token, chat=False, data=True)
+    refused = _chat(user_token, "Explain my latest scan.")
+    assert refused.status_code == 403
+    assert len(ollama["seen"]) == 1
+    assert supabase.requests == []
+
+    # Both consents: the scan summary is sent, and only this user's data.
+    _consent(user_token, chat=True, data=True)
+    both = _chat(user_token, "Explain my latest scan.")
+    assert both.status_code == 200
+    assert both.json()["evidence"] == "securescope"
+    sent = json.dumps(ollama["seen"][-1]["json"])
+    assert "10.0.0.1" in sent and "port 22 ssh" in sent
+    for hidden in ("192.0.2.9", "3389", "ms-wbt-server"):
+        assert hidden not in sent, hidden
+    for request in supabase.requests:
+        assert request["headers"]["Authorization"] == f"Bearer {user_token}"
+
+
+def test_ollama_keeps_one_users_data_and_conversation_from_another(
+    ollama, supabase, user_token, other_user_token
+):
+    own, foreign = _seed_user_data(supabase)
+    _consent(user_token, chat=True, data=True)
+    _consent(other_user_token, chat=True, data=True)
+
+    body = _chat(user_token, "Explain my latest scan.").json()
+    assert body["scans"] == [own["id"]]
+    sent = json.dumps(ollama["seen"][-1]["json"])
+    assert "10.0.0.1" in sent
+    for hidden in ("192.0.2.9", "3389", "ms-wbt-server", foreign["id"]):
+        assert hidden not in sent, hidden
+
+    # Asking about the other user's scan returns nothing of it. The target is
+    # in the question because the user typed it; the data sent with the
+    # question holds nothing of that scan.
+    asked = _chat(user_token, f"Summarize the scan of {foreign['target']} with port 3389.").json()
+    assert asked["evidence"] == "securescope"
+    asked_messages = ollama["seen"][-1]["json"]["messages"]
+    system = asked_messages[0]["content"]
+    assert "10.0.0.1" in system
+    assert "192.0.2.9" not in system
+    assert "ms-wbt-server" not in system
+    assert foreign["id"] not in json.dumps(asked_messages)
+
+    # The conversation and the choices belong to the user who made them.
+    mine = client.get("/api/leon/conversation", headers=_auth(user_token)).json()["messages"]
+    theirs = client.get("/api/leon/conversation", headers=_auth(other_user_token)).json()["messages"]
+    assert len(mine) == 4
+    assert theirs == []
+    assert client.get("/api/leon/status", headers=_auth(other_user_token)).json()["consent"] == {
+        "chat": True,
+        "data": True,
+    }
+    # A user id in the body is refused before anything is sent.
+    before = len(ollama["seen"])
+    refused = client.post(
+        "/api/leon/chat",
+        json={"message": "Explain my scan.", "user_id": "user-123"},
+        headers=_auth(other_user_token),
+    )
+    assert refused.status_code == 422
+    assert len(ollama["seen"]) == before
+    for request in supabase.requests:
+        assert request["headers"]["Authorization"] == f"Bearer {user_token}"
+
+
+def test_ollama_logs_carry_no_address_key_or_conversation(ollama, user_token, caplog):
+    question = "My scan of 10.0.0.1 shows port 22 ssh, what is it?"
+
+    with caplog.at_level("DEBUG", logger="backend.app.leon"):
+        answered = _ask(user_token, question)
+        ollama["response"] = httpx.ConnectError("[Errno 111] Connection refused")
+        failed = _chat(user_token, question)
+
+    assert answered.status_code == 200
+    assert failed.status_code == 502
+    lines = "\n".join(record.getMessage() for record in caplog.records)
+    assert "Leon provider failure" in lines
+    for hidden in ("10.0.0.1", "port 22", "ssh", "127.0.0.1", "11434", "Errno", "Connection refused"):
+        assert hidden not in lines, hidden
 
 
 # -------------------------------------------------------------- Existing routes

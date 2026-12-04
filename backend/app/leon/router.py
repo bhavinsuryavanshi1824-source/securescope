@@ -22,18 +22,67 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from backend.app.auth import get_current_user
 
 from . import limits, safety, service
-from .config import load_config
-from .providers import ProviderError, ProviderRateLimited, build_provider
+from .config import LeonConfig, load_config
+from .providers import (
+    ProviderError,
+    ProviderModelNotFound,
+    ProviderRateLimited,
+    ProviderTimeout,
+    ProviderUnavailable,
+    build_provider,
+)
 from .store import CONSENT_PURPOSES, store
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/leon", tags=["leon"])
+
+# What the user is told when the provider could not produce an answer. The
+# provider's address is never named.
+PROVIDER_FAILED_MESSAGE = "Leon could not get an answer from the AI provider. Please try again."
+
+
+def provider_failure(config: LeonConfig, exc: ProviderError) -> tuple[str, str]:
+    """The code and the wording for a provider failure.
+
+    A local Ollama server is something the user runs and can fix, so it gets a
+    message that says what to do. Every other provider keeps the one general
+    message: its failures are for the operator, and the detail is in the log.
+    The model is named for Ollama because the status route already shows it and
+    ``ollama pull`` needs it.
+    """
+    if config.provider_terms != "ollama":
+        return "leon_provider_failed", PROVIDER_FAILED_MESSAGE
+    if isinstance(exc, ProviderUnavailable):
+        return (
+            "leon_provider_unavailable",
+            "Leon could not reach Ollama. Make sure the Ollama application is running on "
+            "the computer that hosts this API, then try again.",
+        )
+    if isinstance(exc, ProviderModelNotFound):
+        return (
+            "leon_provider_model_missing",
+            f"Ollama does not have the model {config.model}. "
+            f"Run: ollama pull {config.model} — then try again.",
+        )
+    if isinstance(exc, ProviderTimeout):
+        return (
+            "leon_provider_timeout",
+            "Ollama did not answer in time. The model may still be loading, so wait a "
+            "moment and try again.",
+        )
+    return (
+        "leon_provider_failed",
+        "Leon could not get an answer from Ollama. Check that Ollama is running, that "
+        "ollama list shows the model, and that LEON_API_BASE_URL ends with /v1, then "
+        "try again.",
+    )
 
 
 class ChatRequest(BaseModel):
@@ -66,7 +115,7 @@ def leon_status(current_user: dict = Depends(get_current_user)):
         "model": config.model if config.configured else None,
         "external": config.external,
         # Which provider's data-handling terms the interface can describe
-        # ("gemini" or null). Never the provider's address or key.
+        # ("groq", "ollama" or null). Never the provider's address or key.
         "provider_terms": config.provider_terms if config.configured else None,
         # The two choices, each on its own. Both are off until the user turns
         # one on.
@@ -165,7 +214,7 @@ def leon_chat(body: ChatRequest, current_user: dict = Depends(get_current_user))
         # The provider's own wording could carry its address, key or the
         # request, so it stays in the log.
         logger.warning("Leon provider failure for user %s: %s", current_user["id"], exc)
-        raise HTTPException(
-            status_code=502,
-            detail="Leon could not get an answer from the AI provider. Please try again.",
-        ) from exc
+        code, detail = provider_failure(config, exc)
+        # The code lets the Leon page show this wording, and only this wording,
+        # in place of its general "the backend could not complete the request".
+        return JSONResponse(status_code=502, content={"detail": detail, "code": code})

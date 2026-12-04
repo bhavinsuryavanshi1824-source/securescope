@@ -92,12 +92,25 @@ function failureOfStatus(status: number): ApiFailure {
 export class ApiError extends Error {
   status: number;
   failure: ApiFailure;
+  // The backend's own wording and code, when it sent any. They are kept for
+  // the few callers that know a route's answers are written for the user and
+  // carry a code to prove it; the message shown by default never uses them.
+  detail: string | null;
+  code: string | null;
 
-  constructor(message: string, status: number, failure: ApiFailure = failureOfStatus(status)) {
+  constructor(
+    message: string,
+    status: number,
+    failure: ApiFailure = failureOfStatus(status),
+    detail: string | null = null,
+    code: string | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.failure = failure;
+    this.detail = detail;
+    this.code = code;
   }
 }
 
@@ -243,6 +256,16 @@ function detailOf(payload: unknown): string | null {
   return null;
 }
 
+// A machine-readable code some routes add beside their wording, for example
+// "leon_provider_timeout". It says who wrote the wording.
+function codeOf(payload: unknown): string | null {
+  if (payload && typeof payload === "object" && "code" in payload) {
+    const code = (payload as { code: unknown }).code;
+    if (typeof code === "string" && code) return code;
+  }
+  return null;
+}
+
 // The backend's own wording is only used where it is written for the user: a
 // validation message, a "not found" and a rate-limit reply that says how long
 // to wait. Everything else gets a fixed message.
@@ -260,8 +283,9 @@ async function httpError(response: Response): Promise<ApiError> {
   const payload = await jsonBody(response);
   reportUnauthorized(response.status);
   const failure = failureOfStatus(response.status);
-  const message = httpErrorMessage(payload === NOT_JSON ? null : payload, response.status, failure);
-  return new ApiError(message, response.status, failure);
+  const body = payload === NOT_JSON ? null : payload;
+  const message = httpErrorMessage(body, response.status, failure);
+  return new ApiError(message, response.status, failure, detailOf(body), codeOf(body));
 }
 
 // Calls the backend with the signed-in user's token and turns API errors into

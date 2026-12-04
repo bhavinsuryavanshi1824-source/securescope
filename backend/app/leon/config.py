@@ -1,8 +1,17 @@
 """Leon AI settings, read from the backend environment.
 
-Leon is off until ``LEON_API_BASE_URL`` and ``LEON_MODEL`` are both set, so an
-API that has not been configured for Leon never calls an AI provider and
-answers with a setup message instead.
+Leon is off until it has an address and a model, so an API that has not been
+configured for Leon never calls an AI provider and answers with a setup message
+instead. ``LEON_PROVIDER`` says which provider that is:
+
+``ollama``
+    a local Ollama server. Its OpenAI-compatible address and a small model are
+    used when ``LEON_API_BASE_URL`` and ``LEON_MODEL`` are not set, and no API
+    key is needed.
+``groq``
+    Groq. ``LEON_API_BASE_URL`` and ``LEON_MODEL`` are required, as before.
+``auto`` (the default, and the behaviour of earlier versions)
+    the provider is worked out from the address.
 
 Only the provider label, the model name and whether the provider is outside
 the deployment are ever shown to a user. ``LEON_API_KEY`` is read from the
@@ -28,9 +37,10 @@ DEFAULT_MAX_CONTEXT_CHARS = 6000
 DEFAULT_MAX_HISTORY_MESSAGES = 12
 DEFAULT_RATE_LIMIT = 20
 DEFAULT_RATE_WINDOW_SECONDS = 60
-# Tokens the model may generate for one answer. Gemini models think before
-# they answer and the thinking tokens count towards this limit, so it is set
-# well above the length of a typical answer.
+# Tokens the model may generate for one answer. Reasoning models such as
+# OpenAI's gpt-oss on Groq think before they answer and the thinking tokens
+# count towards this limit, so it is set well above the length of a typical
+# answer.
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
 MAX_OUTPUT_TOKENS = 8192
 
@@ -39,14 +49,32 @@ _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.dock
 
 # Providers whose data-handling terms SecureScope can describe to the user. The
 # identifier is returned by the status route; the wording lives in the frontend.
-_GEMINI_HOSTS = frozenset({"generativelanguage.googleapis.com"})
+_GROQ_HOSTS = frozenset({"api.groq.com"})
+
+# What LEON_PROVIDER may say. "auto" is what an unset variable means.
+PROVIDER_AUTO = "auto"
+PROVIDER_GROQ = "groq"
+PROVIDER_OLLAMA = "ollama"
+PROVIDERS = frozenset({PROVIDER_AUTO, PROVIDER_GROQ, PROVIDER_OLLAMA})
+
+# What Ollama needs when the operator sets nothing else: its local
+# OpenAI-compatible address (the adapter adds /chat/completions) and a small
+# model that runs on an ordinary computer. No key is sent.
+OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
+OLLAMA_MODEL = "llama3.2:3b"
+OLLAMA_LABEL = "Ollama (Local)"
+GROQ_LABEL = "Groq"
 
 NOT_CONFIGURED_MESSAGE = (
     "Leon AI is not configured. Set LEON_API_BASE_URL and LEON_MODEL in the backend "
-    "environment (and LEON_API_KEY for a hosted provider), then restart the API."
+    "environment (and LEON_API_KEY for a hosted provider), then restart the API. "
+    "For a local Ollama model, set LEON_PROVIDER=ollama."
 )
 INVALID_BASE_URL_MESSAGE = (
     "Leon AI is not configured. LEON_API_BASE_URL must be an http:// or https:// address."
+)
+INVALID_PROVIDER_MESSAGE = (
+    "Leon AI is not configured. LEON_PROVIDER must be auto, groq or ollama."
 )
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -104,18 +132,25 @@ class LeonConfig:
     max_output_tokens: int
     rate_limit: int
     rate_window_seconds: int
-    # "gemini" when the provider is Google's Gemini API, otherwise None.
+    # False when LEON_PROVIDER names something that is not a provider.
+    provider_valid: bool
+    # "groq" or "ollama" when the provider is one SecureScope can describe to
+    # the user, otherwise None.
     provider_terms: str | None
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_base_url and self.model and self.base_url_valid)
+        return bool(
+            self.provider_valid and self.api_base_url and self.model and self.base_url_valid
+        )
 
     @property
     def setup_message(self) -> str | None:
         """Why Leon cannot answer, or ``None`` when it is configured."""
         if self.configured:
             return None
+        if not self.provider_valid:
+            return INVALID_PROVIDER_MESSAGE
         if self.api_base_url and not self.base_url_valid:
             return INVALID_BASE_URL_MESSAGE
         return NOT_CONFIGURED_MESSAGE
@@ -125,8 +160,19 @@ def load_config(env: Mapping[str, str] | None = None) -> LeonConfig:
     """Build the settings from ``env`` (the process environment by default)."""
     env = os.environ if env is None else env
 
+    # Which provider the operator asked for. An unset variable keeps the
+    # behaviour of earlier versions, so a working Groq setup stays working.
+    requested = _text(env, "LEON_PROVIDER").lower() or PROVIDER_AUTO
+    provider_valid = requested in PROVIDERS
+    ollama = requested == PROVIDER_OLLAMA
+
     base_url = _text(env, "LEON_API_BASE_URL").rstrip("/")
     model = _text(env, "LEON_MODEL")
+    if ollama:
+        # Ollama's own address and a small model, unless the operator chose
+        # others (another machine on the network, or a larger model).
+        base_url = base_url or OLLAMA_BASE_URL
+        model = model or OLLAMA_MODEL
     parsed = urlparse(base_url) if base_url else None
     valid = bool(parsed and parsed.scheme in {"http", "https"} and parsed.hostname)
     host = (parsed.hostname or "") if valid else ""
@@ -136,18 +182,25 @@ def load_config(env: Mapping[str, str] | None = None) -> LeonConfig:
     override = _flag(env, "LEON_EXTERNAL")
     external = override if override is not None else host not in _LOCAL_HOSTS
 
-    # What the user is shown. The host is not named unless the operator sets a
-    # label, so the provider's address does not appear in the interface. The
-    # Gemini API is named by default, so the disclosure shown before anything
-    # is sent says who receives it without the operator having to set a label.
+    # Which provider's terms the interface can describe, and the name the user
+    # is shown when the operator sets no label. The host is never named, so
+    # the provider's address does not appear in the interface; a provider
+    # SecureScope knows is named by default, so the disclosure shown before
+    # anything is sent says who receives it.
+    if ollama:
+        terms, default_label = "ollama", OLLAMA_LABEL
+    elif requested == PROVIDER_GROQ:
+        terms, default_label = "groq", GROQ_LABEL
+    elif host in _GROQ_HOSTS:
+        terms, default_label = "groq", GROQ_LABEL
+    elif host in _LOCAL_HOSTS:
+        terms, default_label = None, "Local model"
+    else:
+        terms, default_label = None, "Hosted provider"
+
     label = _text(env, "LEON_PROVIDER_LABEL")
     if not label and valid:
-        if host in _LOCAL_HOSTS:
-            label = "Local model"
-        elif host in _GEMINI_HOSTS:
-            label = "Google Gemini"
-        else:
-            label = "Hosted provider"
+        label = default_label
 
     return LeonConfig(
         api_base_url=base_url,
@@ -168,5 +221,6 @@ def load_config(env: Mapping[str, str] | None = None) -> LeonConfig:
         ),
         rate_limit=_int(env, "LEON_RATE_LIMIT_PER_MINUTE", DEFAULT_RATE_LIMIT, 1, 1000),
         rate_window_seconds=DEFAULT_RATE_WINDOW_SECONDS,
-        provider_terms="gemini" if host in _GEMINI_HOSTS else None,
+        provider_valid=provider_valid,
+        provider_terms=terms,
     )

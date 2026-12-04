@@ -4,8 +4,16 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 
 import type { LeonConsentPurpose, LeonStatus } from "../leon";
 
-// Google's terms for the Gemini API, read on 4 December 2026.
-const GEMINI_TERMS_URL = "https://ai.google.dev/gemini-api/terms";
+// Groq's data-handling page, the agreement that governs GroqCloud, its
+// acceptable-use policy and its privacy policy, read on 4 December 2026.
+const GROQ_DATA_URL = "https://console.groq.com/docs/your-data";
+const GROQ_AGREEMENT_URL = "https://console.groq.com/docs/legal/services-agreement";
+const GROQ_AUP_URL = "https://console.groq.com/docs/legal/ai-policy";
+const GROQ_PRIVACY_URL = "https://groq.com/privacy-policy";
+
+// Ollama's own pages, read on 4 December 2026.
+const OLLAMA_URL = "https://ollama.com/";
+const OLLAMA_OPENAI_URL = "https://docs.ollama.com/api/openai-compatibility";
 
 // The two sharing choices for Leon AI, shown on the Leon page and under
 // Settings → Privacy. Both are off until the user turns one on, and turning
@@ -132,7 +140,8 @@ export function LeonConsent({
 // reminder is to read that provider's own terms.
 function DataUseNotice({ status }: { status: LeonStatus }) {
   const provider = status.provider ?? "the AI provider";
-  if (status.provider_terms !== "gemini") {
+  if (status.provider_terms === "ollama") return <OllamaNotice status={status} />;
+  if (status.provider_terms !== "groq") {
     return (
       <p className="leon-privacy__note">
         SecureScope cannot confirm how {provider} handles the data it receives. Read the
@@ -142,30 +151,85 @@ function DataUseNotice({ status }: { status: LeonStatus }) {
   }
   return (
     <div className="leon-notice">
-      <div className="leon-notice__title">Free-tier data use (Google Gemini)</div>
+      <div className="leon-notice__title">Data handling (Groq)</div>
       <p>
-        Google&apos;s Gemini API terms (read 4 December 2026) say that when the API key is on the
-        free tier, Google uses the content you send and the answers it generates to provide,
-        improve and develop Google&apos;s products, services and machine-learning technologies.
+        Groq&apos;s Services Agreement (read 4 December 2026) says Groq does not access, use, store
+        or retain what is sent or generated except as needed to provide the service, follow the
+        law, keep the service reliable, or check compliance with its Acceptable Use &amp;
+        Responsible AI Policy. It also says Groq is not permitted to use it to train or fine-tune
+        models unless you give permission.
       </p>
       <p>
-        The same terms say that human reviewers may read, annotate and process that input and
-        output, that Google disconnects it from your Google account, API key and Cloud project
-        before reviewers see it, and that you should not submit sensitive, confidential or
-        personal information to unpaid services. Your questions, this conversation and a scan
-        summary can contain host names, addresses, ports and finding details, so only turn these
-        choices on for data you are allowed to send.
+        Groq&apos;s data page says inference requests are not retained by default, but inputs and
+        outputs may be logged temporarily for system reliability and abuse monitoring for up to 30
+        days, and that data is stored in Google Cloud buckets in the United States. That logging
+        can be switched off with Zero Data Retention in the Groq console; SecureScope cannot tell
+        which settings the operator has chosen.
       </p>
       <p>
-        With a paid-tier key, Google says prompts and responses are not used to improve its
-        products. SecureScope cannot tell which tier the configured key uses. The terms also
-        allow only paid-tier use for applications made available to users in the European Economic
-        Area, Switzerland or the United Kingdom.
+        Your questions, this conversation and a scan summary can contain host names, addresses,
+        ports and finding details, so only turn these choices on for data you are allowed to send.
       </p>
-      <a href={GEMINI_TERMS_URL} target="_blank" rel="noopener noreferrer">
-        Google&apos;s Gemini API terms
-        <ExternalLink aria-hidden="true" />
-      </a>
+      <div className="leon-notice__links">
+        <a href={GROQ_DATA_URL} target="_blank" rel="noopener noreferrer">
+          Groq&apos;s data handling
+          <ExternalLink aria-hidden="true" />
+        </a>
+        <a href={GROQ_AGREEMENT_URL} target="_blank" rel="noopener noreferrer">
+          Groq Services Agreement
+          <ExternalLink aria-hidden="true" />
+        </a>
+        <a href={GROQ_AUP_URL} target="_blank" rel="noopener noreferrer">
+          Acceptable Use &amp; Responsible AI Policy
+          <ExternalLink aria-hidden="true" />
+        </a>
+        <a href={GROQ_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+          Groq privacy policy
+          <ExternalLink aria-hidden="true" />
+        </a>
+      </div>
+    </div>
+  );
+}
+
+// Leon with a local Ollama server. It says where the model runs and what is
+// still online elsewhere; it does not claim that the whole application is
+// offline, because sign-in and the database use the configured Supabase
+// services either way.
+function OllamaNotice({ status }: { status: LeonStatus }) {
+  return (
+    <div className="leon-notice">
+      <div className="leon-notice__title">Local model (Ollama)</div>
+      <p>
+        {status.external
+          ? "Ollama is configured at an address outside this deployment. Leon sends its requests to that address only; they are not intentionally sent to an external AI provider."
+          : "Ollama runs on the computer that hosts the SecureScope API. Leon sends its requests to that local address only; they are not intentionally sent to an external AI provider."}
+      </p>
+      {status.model ? (
+        <p>
+          The model configured for Leon is <strong>{status.model}</strong>. A model whose name ends
+          in <code>:cloud</code> runs on Ollama&apos;s servers even when the address is local, so
+          use a model downloaded to the machine if the request must stay on it.
+        </p>
+      ) : null}
+      <p>
+        The rest of the application is not offline: signing in and the database still use the
+        Supabase services configured for this deployment.
+      </p>
+      <p>
+        Your questions, this conversation and a scan summary can contain host names, addresses,
+        ports and finding details, so only turn these choices on for data you are allowed to send.
+      </p>
+      <div className="leon-notice__links">
+        <a href={OLLAMA_URL} target="_blank" rel="noopener noreferrer">
+          Ollama
+          <ExternalLink aria-hidden="true" />
+        </a>
+        <a href={OLLAMA_OPENAI_URL} target="_blank" rel="noopener noreferrer">
+          Ollama&apos;s OpenAI-compatible API
+          <ExternalLink aria-hidden="true" />
+        </a>
+      </div>
     </div>
   );
 }

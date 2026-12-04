@@ -1227,3 +1227,10 @@
   width: 13px;
   height: 13px;
 }
+
+.leon-notice__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+}
