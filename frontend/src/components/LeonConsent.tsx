@@ -24,14 +24,19 @@ const OLLAMA_OPENAI_URL = "https://docs.ollama.com/api/openai-compatibility";
 // while message sending is not allowed, so the disclosure is on screen before
 // anything can leave the deployment, and folds away once the user allows it.
 // The user can open it again at any time.
+//
+// `showPrivacy={false}` leaves the section out and keeps only the switches,
+// for a page where the disclosure is not shown. Settings → Privacy shows it.
 export function LeonConsent({
   status,
   busy,
   onChange,
+  showPrivacy = true,
 }: {
   status: LeonStatus;
   busy: boolean;
   onChange: (purpose: LeonConsentPurpose, next: boolean) => void;
+  showPrivacy?: boolean;
 }) {
   const chatId = useId();
   const dataId = useId();
@@ -77,60 +82,62 @@ export function LeonConsent({
         <span>Share my SecureScope scan and project data with the AI provider</span>
       </label>
 
-      <details className="leon-privacy" open={open}>
-        <summary
-          className="leon-privacy__summary"
-          aria-disabled={locked || undefined}
-          onClick={(event) => {
-            // React owns the open state, so the browser's own toggle is not used.
-            event.preventDefault();
-            if (!locked) setOpened(!open);
-          }}
-        >
-          <ChevronDown className="leon-privacy__chevron" aria-hidden="true" />
-          <span>Privacy information</span>
-          <span className="leon-privacy__hint">
-            {locked ? "Stays open until message sending is on" : "What is sent, to whom and why"}
-          </span>
-        </summary>
+      {showPrivacy ? (
+        <details className="leon-privacy" open={open}>
+          <summary
+            className="leon-privacy__summary"
+            aria-disabled={locked || undefined}
+            onClick={(event) => {
+              // React owns the open state, so the browser's own toggle is not used.
+              event.preventDefault();
+              if (!locked) setOpened(!open);
+            }}
+          >
+            <ChevronDown className="leon-privacy__chevron" aria-hidden="true" />
+            <span>Privacy information</span>
+            <span className="leon-privacy__hint">
+              {locked ? "Stays open until message sending is on" : "What is sent, to whom and why"}
+            </span>
+          </summary>
 
-        <div className="leon-privacy__body">
-          <p className="leon-privacy__intro">
-            Leon answers with <strong>{provider}</strong>, an AI model that runs {where}. It is
-            used only to generate Leon&apos;s replies. Nothing is sent to it until you allow it
-            above. The two choices are separate: turning one on does not turn the other on.
-          </p>
+          <div className="leon-privacy__body">
+            <p className="leon-privacy__intro">
+              Leon answers with <strong>{provider}</strong>, an AI model that runs {where}. It is
+              used only to generate Leon&apos;s replies. Nothing is sent to it until you allow it
+              above. The two choices are separate: turning one on does not turn the other on.
+            </p>
 
-          <div className="leon-privacy__grid">
-            <section>
-              <p className="leon-privacy__title">Chat messages and conversation history</p>
-              <p>
-                On: each request sends Leon&apos;s instructions, your question{historyText} to{" "}
-                {provider} so it can answer. Off: nothing is sent to {provider}, so Leon cannot
-                answer, and a question you type is neither sent nor saved. SecureScope never
-                sends your access token, email address or account details.
-              </p>
-            </section>
-            <section>
-              <p className="leon-privacy__title">SecureScope project and scan data</p>
-              <p>
-                On: when a question is about your data, a short summary of your recent scans,
-                findings, jobs and projects{sizeText} is sent with the question. Off: Leon answers
-                from general knowledge only and cannot see your scans, findings, jobs or
-                projects. Your complete scan history is never sent. This choice only has an
-                effect while message sending is on.
-              </p>
-            </section>
+            <div className="leon-privacy__grid">
+              <section>
+                <p className="leon-privacy__title">Chat messages and conversation history</p>
+                <p>
+                  On: each request sends Leon&apos;s instructions, your question{historyText} to{" "}
+                  {provider} so it can answer. Off: nothing is sent to {provider}, so Leon cannot
+                  answer, and a question you type is neither sent nor saved. SecureScope never
+                  sends your access token, email address or account details.
+                </p>
+              </section>
+              <section>
+                <p className="leon-privacy__title">SecureScope project and scan data</p>
+                <p>
+                  On: when a question is about your data, a short summary of your recent scans,
+                  findings, jobs and projects{sizeText} is sent with the question. Off: Leon answers
+                  from general knowledge only and cannot see your scans, findings, jobs or
+                  projects. Your complete scan history is never sent. This choice only has an
+                  effect while message sending is on.
+                </p>
+              </section>
+            </div>
+
+            <DataUseNotice status={status} />
+
+            <p className="leon-privacy__note">
+              The API keeps these choices while it runs. After an API restart both are off again,
+              and nothing is sent until you turn them on.
+            </p>
           </div>
-
-          <DataUseNotice status={status} />
-
-          <p className="leon-privacy__note">
-            The API keeps these choices while it runs. After an API restart both are off again,
-            and nothing is sent until you turn them on.
-          </p>
-        </div>
       </details>
+      ) : null}
     </div>
   );
 }

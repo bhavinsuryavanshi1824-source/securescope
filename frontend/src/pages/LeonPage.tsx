@@ -326,12 +326,14 @@ export function LeonPage() {
 
       {configured && status ? (
         <GlassCard className="card-pad leon">
-          {/* The sharing choices and their disclosure. The provider is named
-              only in the disclosure, never in the chat itself. */}
+          {/* The two sharing choices. The page shows only the switches: what
+              is sent, to whom and why is stated under Settings → Privacy, and
+              the provider is never named in the chat itself. */}
           <div className="leon__meta">
             <LeonConsent
               status={status}
               busy={consentBusy}
+              showPrivacy={false}
               onChange={(purpose, next) => void changeConsent(purpose, next)}
             />
           </div>
