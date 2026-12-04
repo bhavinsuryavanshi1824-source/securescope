@@ -566,6 +566,18 @@
   background: rgba(255, 181, 71, 0.08);
 }
 
+/* Backend connection notice, shown above the page content. */
+.backend-notice {
+  align-items: center;
+  max-width: var(--content-max);
+  margin: 0 auto 20px;
+}
+
+.backend-notice__text {
+  flex: 1;
+  min-width: 0;
+}
+
 /* --------------------------------------------------------------- List rows */
 
 .row {

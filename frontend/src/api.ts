@@ -50,14 +50,68 @@ export type Job = {
   created_at?: string;
 };
 
+// Why a request failed, so a page can tell a sign-in problem from an
+// unreachable backend without reading the backend's own wording.
+export type ApiFailure =
+  | "network" // the request never reached the backend
+  | "timeout" // the backend did not answer in time
+  | "unauthorized" // 401
+  | "forbidden" // 403
+  | "notFound" // 404
+  | "rateLimited" // 429
+  | "server" // 5xx
+  | "request" // any other 4xx
+  | "response"; // answered, but not with the expected data
+
+// What the user is told for each kind of failure. A server error, a sign-in
+// error and a transport error never show the backend's own wording, which can
+// carry configuration or database detail.
+const FAILURE_TEXT: Record<ApiFailure, string> = {
+  network: "Could not reach the backend. Check your connection and try again.",
+  timeout:
+    "The backend did not answer in time. It may be starting up, so try again in a moment.",
+  unauthorized: "Your session has ended. Please sign in again.",
+  forbidden: "You do not have access to this item.",
+  notFound: "That item could not be found.",
+  rateLimited: "Too many requests. Please wait a moment and try again.",
+  server:
+    "The backend could not complete the request. It may be starting up or temporarily overloaded, so try again in a moment.",
+  request: "The request could not be completed.",
+  response: "The backend returned an unexpected response. Please try again.",
+};
+
+function failureOfStatus(status: number): ApiFailure {
+  if (status === 401) return "unauthorized";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "notFound";
+  if (status === 429) return "rateLimited";
+  if (status >= 500) return "server";
+  return "request";
+}
+
 export class ApiError extends Error {
   status: number;
+  failure: ApiFailure;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, failure: ApiFailure = failureOfStatus(status)) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.failure = failure;
   }
+}
+
+// True when the backend itself could not answer: the request never arrived,
+// took too long, or came back as a server error or an unexpected body. A
+// sign-in, permission, missing-item or rate-limit answer is not this.
+export function isBackendUnavailable(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.failure === "network" ||
+      error.failure === "timeout" ||
+      error.failure === "server" ||
+      error.failure === "response")
+  );
 }
 
 // The backend answers 401 when the access token is missing, expired or not
@@ -86,6 +140,51 @@ function buildHeaders(token: string | null, init: RequestInit): Record<string, s
   return headers;
 }
 
+// How long an ordinary request may take before it is given up on. Long enough
+// for a backend that is still starting, short enough that a page does not wait
+// for ever. Reads, and edits that can simply be repeated, use this.
+export const REQUEST_TIMEOUT_MS = 60_000;
+
+export type ApiRequestOptions = {
+  /**
+   * Milliseconds before the request is abandoned, or 0 to wait for the
+   * backend. Ignored when the caller passes its own signal.
+   */
+  timeoutMs?: number;
+};
+
+// A request that starts a scan is never abandoned by the browser. The backend
+// creates the job before it answers, so a request that was given up on may
+// still have started a scan and the user could not tell. Whatever sits in
+// front of the backend (Vercel's proxy, the browser) still ends a request that
+// never answers.
+export const WAIT_FOR_BACKEND: ApiRequestOptions = { timeoutMs: 0 };
+
+// One request. fetch only rejects when no response arrived: the network
+// failed, the timeout fired, or the caller aborted the request. Each of those
+// becomes an ApiError, so a page never has to show the browser's own wording.
+async function fetchOnce(
+  token: string | null,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      headers: buildHeaders(token, init),
+      signal: init.signal ?? (timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined),
+    });
+  } catch (error) {
+    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+    throw new ApiError(
+      timedOut ? FAILURE_TEXT.timeout : FAILURE_TEXT.network,
+      0,
+      timedOut ? "timeout" : "network",
+    );
+  }
+}
+
 // Sends the request with the given token. When the backend refuses that token
 // (401), the request is sent once more with a replacement token, so a token
 // that expired between two refreshes does not end the session. A request the
@@ -94,8 +193,9 @@ async function sendWithToken(
   token: string | null,
   url: string,
   init: RequestInit,
+  timeoutMs: number,
 ): Promise<Response> {
-  const response = await fetch(url, { ...init, headers: buildHeaders(token, init) });
+  const response = await fetchOnce(token, url, init, timeoutMs);
   if (response.status !== 401 || !token || !tokenReplacement) return response;
 
   let replacement: string | null;
@@ -105,14 +205,27 @@ async function sendWithToken(
     replacement = null;
   }
   if (!replacement || replacement === token) return response;
-  return fetch(url, { ...init, headers: buildHeaders(replacement, init) });
+  return fetchOnce(replacement, url, init, timeoutMs);
 }
 
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-function detailOf(payload: unknown, status: number): string {
+// Marks a body that could not be read as JSON. A proxy or a server that is
+// still starting can answer with an HTML page, which must be reported as a
+// failure rather than thrown as a syntax error.
+const NOT_JSON = Symbol("not-json");
+
+async function jsonBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return NOT_JSON;
+  }
+}
+
+function detailOf(payload: unknown): string | null {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const detail = (payload as { detail: unknown }).detail;
     if (typeof detail === "string" && detail) return detail;
@@ -127,30 +240,49 @@ function detailOf(payload: unknown, status: number): string {
       if (messages.length) return messages.join("; ");
     }
   }
-  return `Request failed (${status}).`;
+  return null;
+}
+
+// The backend's own wording is only used where it is written for the user: a
+// validation message, a "not found" and a rate-limit reply that says how long
+// to wait. Everything else gets a fixed message.
+function httpErrorMessage(payload: unknown, status: number, failure: ApiFailure): string {
+  if (failure === "request" || failure === "notFound" || failure === "rateLimited") {
+    const detail = detailOf(payload);
+    if (detail) return detail;
+    if (failure === "request") return `${FAILURE_TEXT.request} (HTTP ${status})`;
+  }
+  return FAILURE_TEXT[failure];
+}
+
+// The error for a response the backend (or something in front of it) refused.
+async function httpError(response: Response): Promise<ApiError> {
+  const payload = await jsonBody(response);
+  reportUnauthorized(response.status);
+  const failure = failureOfStatus(response.status);
+  const message = httpErrorMessage(payload === NOT_JSON ? null : payload, response.status, failure);
+  return new ApiError(message, response.status, failure);
 }
 
 // Calls the backend with the signed-in user's token and turns API errors into
-// exceptions that carry the backend's own message.
+// exceptions that carry a message written for the user.
 export async function apiRequest<T>(
   token: string | null,
   path: string,
   init: RequestInit = {},
+  options: ApiRequestOptions = {},
 ): Promise<T> {
-  const response = await sendWithToken(token, `${API}${path}`, init);
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const response = await sendWithToken(token, `${API}${path}`, init, timeoutMs);
 
-  if (!response.ok) {
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-    reportUnauthorized(response.status);
-    throw new ApiError(detailOf(payload, response.status), response.status);
-  }
+  if (!response.ok) throw await httpError(response);
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+
+  const payload = await jsonBody(response);
+  // A success that is not JSON means something other than the backend
+  // answered, for example a loading page from a server that is still starting.
+  if (payload === NOT_JSON) throw new ApiError(FAILURE_TEXT.response, response.status, "response");
+  return payload as T;
 }
 
 // Downloads a report with the user's token and saves it under the filename
@@ -164,24 +296,21 @@ export async function downloadScanReport(
     token,
     `${API}/scans/${encodeURIComponent(String(scanId))}/report.${type}`,
     {},
+    REQUEST_TIMEOUT_MS,
   );
 
-  if (!response.ok) {
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-    reportUnauthorized(response.status);
-    throw new ApiError(detailOf(payload, response.status), response.status);
-  }
+  if (!response.ok) throw await httpError(response);
 
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const match = /filename="?([^";]+)"?/.exec(disposition);
   const filename = match?.[1] ?? `securescope-report-${scanId}.${type}`;
 
-  const blob = await response.blob();
+  let blob: Blob;
+  try {
+    blob = await response.blob();
+  } catch {
+    throw new ApiError(FAILURE_TEXT.network, response.status, "network");
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

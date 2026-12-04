@@ -26,6 +26,10 @@
       "destination": "https://securescope-api-et4p.onrender.com/jobs/:path"
     },
     {
+      "source": "/health",
+      "destination": "https://securescope-api-et4p.onrender.com/health"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
@@ -68,6 +72,13 @@
     },
     {
       "source": "/jobs/:path(.*)",
+      "headers": [
+        { "key": "x-vercel-enable-rewrite-caching", "value": "0" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
+    {
+      "source": "/health",
       "headers": [
         { "key": "x-vercel-enable-rewrite-caching", "value": "0" },
         { "key": "Cache-Control", "value": "no-store" }

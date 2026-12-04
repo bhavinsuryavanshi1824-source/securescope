@@ -16,6 +16,9 @@ export default defineConfig({
       '/api': backend,
       '/scans': backend,
       '/jobs': backend,
+      // The backend's health check, which the app uses to tell whether the
+      // API is reachable. Matched exactly, so no other path is forwarded.
+      '^/health$': backend,
     },
   },
 })

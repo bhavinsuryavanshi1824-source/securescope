@@ -1,10 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 import { useAuth } from "./auth-context";
 import { AppShell, type View } from "./components/AppShell";
-import { Dashboard, type BackendStatus } from "./pages/Dashboard";
+import { BackendStatusBanner, BackendStatusPill } from "./components/BackendStatus";
+import { useBackendHealth } from "./lib/useBackendHealth";
+import { Dashboard } from "./pages/Dashboard";
 import { FindingsPage } from "./pages/FindingsPage";
 import { JobsPage } from "./pages/JobsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -34,8 +36,15 @@ export default function Workspace() {
   const [scanId, setScanId] = useState("");
   // The assessment shown on the scan details page.
   const [detailScanId, setDetailScanId] = useState("");
-  const [backend, setBackend] = useState<BackendStatus>("checking");
+  const { state: backend, retry, refresh } = useBackendHealth();
   const reduceMotion = useReducedMotion();
+
+  // Moving to another page checks a status that has not been refreshed for a
+  // while, so a backend that went to sleep while the app stayed open is
+  // noticed without polling.
+  useEffect(() => {
+    refresh();
+  }, [view, refresh]);
 
   const openFindings = useCallback((id: number | string) => {
     setScanId(String(id));
@@ -54,23 +63,7 @@ export default function Workspace() {
 
   const openScans = useCallback(() => setView("scans"), []);
 
-  const status = (
-    <span
-      className={`status status--${
-        backend === "online" ? "completed" : backend === "offline" ? "failed" : "neutral"
-      }`}
-      role="status"
-    >
-      <span className="status__dot" aria-hidden="true" />
-      <span className="status__text">
-        {backend === "offline"
-          ? "Backend unreachable"
-          : backend === "online"
-            ? "Backend connected"
-            : "Checking backend"}
-      </span>
-    </span>
-  );
+  const status = <BackendStatusPill state={backend} />;
 
   // Each page fades in as the previous one fades out.
   const pageKey = view === "scan" ? `scan-${detailScanId}` : view;
@@ -84,6 +77,7 @@ export default function Workspace() {
       user={user}
       onLogout={logout}
     >
+      <BackendStatusBanner state={backend} onRetry={retry} />
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={pageKey}
@@ -95,7 +89,7 @@ export default function Workspace() {
           {view === "dashboard" && (
             <Dashboard
               token={token}
-              onBackendStatus={setBackend}
+              backendOnline={backend === "online"}
               onOpenScan={openScan}
               onOpenFindings={openFindings}
               onViewAllScans={openScans}
