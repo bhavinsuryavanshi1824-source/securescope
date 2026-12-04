@@ -3,27 +3,27 @@
   "rewrites": [
     {
       "source": "/api",
-      "destination": "https://replace-with-your-render-service.onrender.com/api"
+      "destination": "https://securescope-api-et4p.onrender.com/api"
     },
     {
       "source": "/api/:path(.*)",
-      "destination": "https://replace-with-your-render-service.onrender.com/api/:path"
+      "destination": "https://securescope-api-et4p.onrender.com/api/:path"
     },
     {
       "source": "/scans",
-      "destination": "https://replace-with-your-render-service.onrender.com/scans"
+      "destination": "https://securescope-api-et4p.onrender.com/scans"
     },
     {
       "source": "/scans/:path(.*)",
-      "destination": "https://replace-with-your-render-service.onrender.com/scans/:path"
+      "destination": "https://securescope-api-et4p.onrender.com/scans/:path"
     },
     {
       "source": "/jobs",
-      "destination": "https://replace-with-your-render-service.onrender.com/jobs"
+      "destination": "https://securescope-api-et4p.onrender.com/jobs"
     },
     {
       "source": "/jobs/:path(.*)",
-      "destination": "https://replace-with-your-render-service.onrender.com/jobs/:path"
+      "destination": "https://securescope-api-et4p.onrender.com/jobs/:path"
     },
     {
       "source": "/(.*)",
