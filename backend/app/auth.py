@@ -1,8 +1,6 @@
 import os
-import json
 
 from fastapi import APIRouter, Request, HTTPException, status
-from jose.utils import base64url_decode
 
 from backend.app.token_verification import (
     SigningKeysUnavailable,
@@ -25,21 +23,6 @@ def verify_supabase_jwt(token: str) -> dict:
         supabase_url=os.getenv('SUPABASE_URL') or '',
         anon_key=os.getenv('SUPABASE_ANON_KEY'),
     )
-
-
-def _decode_unverified(tok: str) -> dict:
-    """Decode a JWT payload without verifying it.
-
-    This proves nothing about who issued the token. It is only used to read a
-    test token and must never stand in for verify_supabase_jwt.
-    """
-    parts = tok.split('.')
-    if len(parts) != 3:
-        raise ValueError('Invalid JWT format')
-    payload_part = parts[1]
-    padding = '=' * (-len(payload_part) % 4)
-    decoded_bytes = base64url_decode(payload_part + padding)
-    return json.loads(decoded_bytes.decode('utf-8'))
 
 
 def get_current_user(request: Request):

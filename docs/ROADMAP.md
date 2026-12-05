@@ -86,7 +86,7 @@ Nothing in this section is implemented.
 | Validate identifiers as UUIDs | Filter values are built from path and query input (F-13) |
 | Cap the size of findings, and add `CHECK` constraints | Report generation is unbounded (F-14, F-15) |
 | Stronger account settings: password policy, CAPTCHA, re-authentication, session timeouts, notification emails | Recorded by the audit (F-03 to F-06, F-26, F-28) |
-| Remove dead code and unused dependencies | Unreachable unverified decoding, legacy SQLite modules, two packages that are pinned but never imported (F-19 to F-21) |
+| Remove the unused dependencies and the legacy SQLite modules | The dead unverified decoding is removed (F-19); `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image, and the SQLite modules are unused (F-20, F-21) |
 
 ### Architecture
 

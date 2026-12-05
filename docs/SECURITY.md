@@ -294,7 +294,7 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | F-16 | Low | The live schema was changed outside the migration history, and the baseline migrations are not in the repository | Addressed on this branch for new databases: `supabase/migrations/20261201000000_securescope_baseline_schema.sql` builds the schema on an empty database. The live project's history still lacks all three files |
 | F-17 | Low | The Google OAuth client secret is readable in plaintext through the Supabase management API. The value was not recorded | Open. Rotation is advised if the tool output was shared |
 | F-18 | Low | A Vercel environment variable named after the Supabase project reference has an unknown purpose. Its value was not decrypted | Open |
-| F-19 | Low | Unreachable code in `supabase_client.py` decodes tokens without verification. It cannot run as written | Open |
+| F-19 | Low | Unreachable code in `supabase_client.py` decoded tokens without verification. It could not run as written | Addressed on this branch: the dead code and the `_decode_unverified` helper in `auth.py` are removed, so no backend code reads a token's claims without verifying it |
 | F-20 | Low | `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image and are not used by the application | Open |
 | F-21 | Low | Legacy SQLite modules with a default JWT secret remain in the repository. They are not imported and are excluded from the image | Open |
 | F-22 | Low | The live isolation test is not runnable as written and would create accounts on the target project | Addressed on this branch: the file is replaced by `tests/api_authz`, `tests/db_rls` and `tests/hosted`. The hosted suite creates no accounts, needs a disposable project, and has not been run |
@@ -333,7 +333,7 @@ None of the following is implemented. They are the audit's proposals, grouped by
 | --- | --- |
 | Verify now | Inspect the running image's dependency versions; confirm the backend's deployed commit and environment; rotate the Google client secret if the audit output was shared; identify the Vercel variable named after the project reference |
 | High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; Dependabot, secret scanning and push protection; plan the `python-jose` migration |
-| Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; remove dead code and unused dependencies; add MFA |
+| Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; remove the unused dependencies (the dead code is removed on this branch, F-19); add MFA |
 | Governance | Make the deployed branch the default branch, sign commits, record the deployed commit for both frontend and backend, pin the base image digest |
 
 ## Reporting a vulnerability

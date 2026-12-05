@@ -1,7 +1,6 @@
 import os
 import httpx
 from typing import List, Dict, Any
-import base64
 
 from backend.app.token_verification import get_jwks, verify_access_token
 
@@ -171,59 +170,6 @@ def verify_token(token: str) -> Dict[str, Any]:
 
 def _uid_from_token(token: str) -> str:
     """Extract the user ID ('sub') from a verified JWT token."""
-    payload = verify_token(token)
-    sub = payload.get('sub')
-    if not sub:
-        raise RuntimeError('Token does not contain sub claim')
-    return sub
-
-    """Extract the 'sub' claim from a JWT token.
-    Attempts unverified decode first (suitable for test tokens),
-    falling back to full verification for production tokens.
-    """
-    # First try unverified decoding – works for simple test tokens.
-    try:
-        from backend.app.auth import _decode_unverified
-        payload = _decode_unverified(token)
-        sub = payload.get('sub')
-        if sub:
-            return sub
-    except Exception:
-        pass
-    # If that fails, fall back to verification.
-    try:
-        payload = verify_token(token)
-        sub = payload.get('sub')
-        if not sub:
-            raise RuntimeError('Token does not contain sub claim')
-        return sub
-    except Exception as e:
-        raise RuntimeError(f'Unable to extract sub from token: {e}')
-
-    """Return the 'sub' claim from a JWT token.
-    Falls back to unverified decoding for test tokens.
-    """
-    try:
-        payload = verify_token(token)
-        sub = payload.get('sub')
-        if not sub:
-            raise RuntimeError('Token does not contain sub claim')
-        return sub
-    except Exception:
-        # Fallback: decode without verification
-        try:
-            from backend.app.auth import _decode_unverified
-            payload = _decode_unverified(token)
-            sub = payload.get('sub')
-            if not sub:
-                raise RuntimeError('Fallback token missing sub')
-            return sub
-        except Exception as e:
-            raise RuntimeError(f'Unable to extract sub from token: {e}')
-
-    """Return the 'sub' claim from a verified JWT token.
-    Raises RuntimeError if token is invalid or missing 'sub'.
-    """
     payload = verify_token(token)
     sub = payload.get('sub')
     if not sub:
