@@ -1,6 +1,6 @@
 # Database
 
-SecureScope AI stores its data in a Supabase PostgreSQL 17 database. This document describes the live schema, read with read-only queries on 2026-12-05, and how the application uses it. It also states what the repository cannot do: the SQL that creates the tables is not in `supabase/migrations/`.
+SecureScope AI stores its data in a Supabase PostgreSQL 17 database. This document describes the live schema, read with read-only queries on 2026-12-05, and how the application uses it. It also describes how the repository recreates that schema: the three files in `supabase/migrations/` build it on an empty database.
 
 ## Contents
 
@@ -287,7 +287,26 @@ The two objects above are the complete output of a demo assessment. A real scan 
 
 ## Migrations in the repository
 
-`supabase/migrations/` holds two files. Neither creates a table.
+`supabase/migrations/` holds three files. Applied in filename order to an empty database, they build the schema described above.
+
+| File | Purpose |
+| --- | --- |
+| `20261201000000_securescope_baseline_schema.sql` | Creates the three tables, the six indexes, row level security, the 18 policies and the table privileges |
+| `20261203000000_securescope_app_schema.sql` | Aligns a database that already has the tables with the application |
+| `20261203000100_securescope_rls_policies.sql` | Adds the owner policies that are missing |
+
+### `20261201000000_securescope_baseline_schema.sql`
+
+Added on 2026-12-05 so that a new Supabase project can be set up from this repository alone. It:
+
+- creates `public.projects`, `public.scans` and `public.jobs` with the columns, defaults, primary keys and foreign keys of the live schema;
+- creates the six indexes, each only when its column exists;
+- enables row level security on the three tables, without `FORCE`;
+- creates the 18 policies listed above, with the names, commands, roles and expressions of the live project, skipping any policy that already exists under the same name;
+- grants `USAGE` on `public` and all seven table privileges on the three tables to `anon`, `authenticated` and `service_role`;
+- reloads the PostgREST schema cache.
+
+Every statement is guarded. On a database that already has these tables, columns, indexes and policies it creates nothing, alters no column, drops nothing and deletes no row. On a database built from the older baseline statements it creates no table, column, constraint or policy; the alignment file then adds the columns those tables lack, with their indexes. It does not create `auth.users`, which Supabase Auth owns.
 
 ### `20261203000000_securescope_app_schema.sql`
 
@@ -312,22 +331,16 @@ It never drops, replaces or alters an existing policy. On the live database it c
 
 ## Setting up a new database
 
-**The repository cannot build a new database on its own.** The two migration files assume that `scans`, `jobs` and `projects` already exist.
+**The repository builds a new database on its own.** Apply the three files in `supabase/migrations/` in filename order, with `supabase db push` or by running each file in the SQL Editor.
 
-The baseline SQL that creates the tables and the first policies is recorded in [RELEASE_READINESS.md, Appendix A](RELEASE_READINESS.md#appendix-a--baseline-migrations). It was read from the live project's migration history on 2026-12-04 and is not tracked as migration files.
+On 2026-12-05 this was done on an isolated PostgreSQL 16.2 server with nothing but the Supabase parts the migrations depend on (the three API roles, `auth.users`, `auth.uid()`, `auth.role()` and the default privileges of `public`). The result was compared with the live schema read on the same day, and matched: the same columns, types, nullability, defaults, keys, indexes, row level security flags, policy definitions and table privileges. Applying the files a second time changed nothing, and a database built from the older baseline statements ended up with the same schema.
 
-To prepare a new Supabase project:
+Two details follow from the original statements and are expected:
 
-1. Run the six baseline statements from Appendix A in the SQL Editor. They create `scans`, `projects` and `jobs`, enable row level security on `scans` and `projects`, and create 13 policies.
-2. Run `20261203000000_securescope_app_schema.sql`.
-3. Run `20261203000100_securescope_rls_policies.sql`. This creates the remaining five policies, so the project has 18.
+- the three `created_at` columns are nullable, because the live tables were created that way;
+- seven owner policies keep their original names and the `public` role, as in the live project.
 
-The result matches the live schema read on 2026-12-05: the same columns, types, nullability, defaults, keys, indexes, row level security flags and policy definitions. Two details follow from the baseline and are expected:
-
-- the three `created_at` columns are nullable, because the baseline created them that way and the alignment file only adds them when missing;
-- seven owner policies keep their original names and the `public` role, because the policy file skips a command that already has an owner policy.
-
-This sequence has not been executed on an empty database from this repository, so treat it as a documented procedure rather than a tested one. Adding the baseline as tracked migration files is listed in [ROADMAP.md](ROADMAP.md).
+This has not been run on a Supabase project. The SQL uses nothing beyond standard PostgreSQL and the `auth` schema, but the first run on a new Supabase project should be checked against the tables in this document.
 
 ## Migration history of the live project
 
@@ -342,10 +355,10 @@ The live project's migration history holds six rows:
 | `20261127114556` | `rls_projects` |
 | `20261127114619` | `rls_scans_update_delete` |
 
-The two `20261203*` files are not in the history, although their changes are present in the database. Consequences:
+The three files in `supabase/migrations/` are not in the history, although their changes are present in the database. Consequences:
 
-- `supabase db push` would try to apply both files again. Every statement in them is guarded and nothing is dropped, so re-applying is harmless, but it should not be the normal path.
-- The repository alone cannot rebuild the database, as described above.
+- `supabase db push` against the live project would try to apply all three. Every statement in them is guarded and nothing is dropped, so re-applying is harmless, but it should not be the normal path. The baseline file was written so that it changes nothing on the live database.
+- A new project, which has none of the six rows, gets the whole schema from the three files.
 
 ## Schema limitations
 
@@ -375,5 +388,6 @@ The two `20261203*` files are not in the history, although their changes are pre
 | Triggers | Read-only query of `information_schema.triggers`; none exist | 2026-12-05 |
 | Migration history | Supabase migration list | 2026-12-05 |
 | Application queries | Source review of `backend/app/supabase_client.py` and the routers | 2026-12-05 |
+| The three migrations on an empty database | Applied to an isolated PostgreSQL 16.2 server and compared with the tables above | 2026-12-05 |
 
-Not verified: a request from one real account against another account's rows through PostgREST, and the execution of the setup sequence on an empty database.
+Not verified: a request from one real account against another account's rows through Supabase's own PostgREST and Auth, and the execution of the three migrations on a Supabase project.
