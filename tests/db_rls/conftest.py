@@ -8,10 +8,13 @@ The server is chosen in this order:
 2. ``pgserver`` - a temporary PostgreSQL instance in a temporary directory,
    started and stopped by the tests. This is the local default.
 
-When neither is available every test in this directory is skipped and the
-reason is printed by ``pytest -rs``.
+When neither is available, every test that needs a server is skipped and the
+reason is printed by ``pytest -rs``. When ``psycopg`` is not installed, the
+test modules skip themselves.
 
-The tests never connect to the production Supabase project.
+Nothing in this directory imports ``psycopg`` at module level, so that a
+missing driver is a skip and not a collection error. The tests never connect
+to the production Supabase project.
 """
 
 from __future__ import annotations
@@ -21,16 +24,12 @@ import pathlib
 import shutil
 import tempfile
 import uuid
-from typing import Callable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 
 import pytest
 
-psycopg = pytest.importorskip(
-    "psycopg",
-    reason="psycopg is not installed (pip install -r requirements-dev.txt)",
-)
-
-from tests.db_rls.support import PostgresDatabase, read_fixture  # noqa: E402
+if TYPE_CHECKING:  # the module imports the PostgreSQL driver
+    from tests.db_rls.support import PostgresDatabase
 
 
 @pytest.fixture(scope="session")
@@ -64,6 +63,10 @@ def database_factory(maintenance_dsn: str) -> Iterator[Callable[[], PostgresData
 
     Every database made through the factory is dropped when the test ends.
     """
+    import psycopg
+
+    from tests.db_rls.support import PostgresDatabase, read_fixture
+
     created: list[str] = []
 
     def make() -> PostgresDatabase:

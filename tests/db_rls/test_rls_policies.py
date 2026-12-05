@@ -20,10 +20,14 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-import psycopg
 import pytest
 
-from tests.db_rls.support import PostgresDatabase, assert_denied
+psycopg = pytest.importorskip(
+    "psycopg",
+    reason="psycopg is not installed (pip install -r requirements-dev.txt)",
+)
+
+from tests.db_rls.support import PostgresDatabase, assert_denied  # noqa: E402
 
 
 

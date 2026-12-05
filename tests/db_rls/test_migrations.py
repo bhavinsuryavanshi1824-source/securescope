@@ -11,7 +11,16 @@ from __future__ import annotations
 
 import uuid
 
-from tests.db_rls.support import (
+import pytest
+
+# The helper module imports the PostgreSQL driver; without it the whole
+# module is skipped, with the reason printed by `pytest -rs`.
+pytest.importorskip(
+    "psycopg",
+    reason="psycopg is not installed (pip install -r requirements-dev.txt)",
+)
+
+from tests.db_rls.support import (  # noqa: E402
     MIGRATIONS,
     PostgresDatabase,
     migration_files,
