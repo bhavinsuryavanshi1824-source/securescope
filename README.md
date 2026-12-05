@@ -70,7 +70,7 @@ The browser talks to one origin. Vercel serves the static build and forwards `/a
 | Data access | `httpx` against Supabase PostgREST | The caller's JWT is forwarded; the service-role key is not used for user data. |
 | Database | Supabase PostgreSQL 17 | Three tables: `scans`, `jobs`, `projects`. |
 | Authentication | Supabase Auth (JWT) | Tokens verified against the project's published signing keys. |
-| Token library | `python-jose` | Explicit algorithm allow-list; a token is checked only against keys that match its algorithm; see [docs/SECURITY.md](docs/SECURITY.md). |
+| Token library | `PyJWT` | Explicit algorithm allow-list; a token is checked only against keys that match its algorithm; see [docs/SECURITY.md](docs/SECURITY.md). |
 | Scanning | Nmap | `nmap -sT -T3 --top-ports 100 -oX -`, 90-second timeout. |
 | Reports | Python `csv` module, ReportLab | Formula-prefix neutralisation in CSV; markup escaping in PDF. |
 | AI provider | Any OpenAI-compatible `/chat/completions` endpoint | Groq (hosted) or Ollama (local). |
@@ -199,7 +199,7 @@ securescope/
 └── SECURESCOPE_SECURITY_AUDIT.md security audit of 2026-12-05
 ```
 
-Two parts of the tree are not part of the running application and are kept for now: the SQLite modules `backend/app/config.py`, `database.py` and `database_extended.py` (with `tests/unit/test_database.py`), and the agent-workflow directories `.agent/`, `.agents/`, `.gsd/`, `.gemini/`, `adapters/` with the root files `GSD-STYLE.md`, `PROJECT_RULES.md` and `model_capabilities.yaml`.
+One part of the tree is not part of the running application and is kept for now: the agent-workflow directories `.agent/`, `.agents/`, `.gsd/`, `.gemini/`, `adapters/` with the root files `GSD-STYLE.md`, `PROJECT_RULES.md` and `model_capabilities.yaml`, and the agent tooling scripts in `scripts/`. The legacy SQLite modules were removed on 2026-12-05.
 
 ## Local development
 
@@ -280,17 +280,17 @@ Names only. The purpose, defaults and allowed ranges of every variable are in [d
 
 | Where | Required | Optional |
 | --- | --- | --- |
-| Backend (`.env` or the host's secret store) | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | `SUPABASE_SERVICE_KEY`, `SUPABASE_JWKS`, `LEON_PROVIDER`, `LEON_API_BASE_URL`, `LEON_MODEL`, `LEON_API_KEY`, `LEON_PROVIDER_LABEL`, `LEON_EXTERNAL`, `LEON_TIMEOUT_SECONDS`, `LEON_MAX_OUTPUT_TOKENS`, `LEON_MAX_MESSAGE_CHARS`, `LEON_MAX_REQUEST_BYTES`, `LEON_MAX_CONTEXT_CHARS`, `LEON_MAX_HISTORY_MESSAGES`, `LEON_RATE_LIMIT_PER_MINUTE` |
+| Backend (`.env` or the host's secret store) | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | `SUPABASE_JWKS`, `LEON_PROVIDER`, `LEON_API_BASE_URL`, `LEON_MODEL`, `LEON_API_KEY`, `LEON_PROVIDER_LABEL`, `LEON_EXTERNAL`, `LEON_TIMEOUT_SECONDS`, `LEON_MAX_OUTPUT_TOKENS`, `LEON_MAX_MESSAGE_CHARS`, `LEON_MAX_REQUEST_BYTES`, `LEON_MAX_CONTEXT_CHARS`, `LEON_MAX_HISTORY_MESSAGES`, `LEON_RATE_LIMIT_PER_MINUTE` |
 | Frontend build (`frontend/.env`) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | `VITE_API_BASE_URL`, `VITE_DEV_API_TARGET` |
 | End-to-end script | `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD` | `API_URL`, `E2E_JOB_TIMEOUT`, `E2E_SEND_RESET_EMAIL`, `E2E_RESET_REDIRECT` |
 
-Only the publishable anon key belongs in the frontend. The service-role key and `LEON_API_KEY` are server-side only.
+Only the publishable anon key belongs in the frontend. `LEON_API_KEY` is server-side only. The backend does not use a service-role key.
 
 ## Testing
 
 ```bash
 # Backend, from the repository root
-.venv/bin/python -m pip install -r requirements-dev.txt   # requirements.txt plus the database tests' driver and server
+.venv/bin/python -m pip install -r requirements-dev.txt   # requirements.txt plus pytest and the database tests' driver and server
 .venv/bin/python -m pytest -q
 
 # Frontend, from the frontend directory
@@ -337,7 +337,7 @@ A hosted instance is configured at `https://securescope-delta.vercel.app` (front
 - **The encrypted flag is a heuristic** based on the service name, not a TLS assessment.
 - **In-process state.** Jobs, scan limits, Leon conversations and Leon consent live in the API process. A restart loses running jobs and Leon state, and several instances would each count their own limits.
 - **Leon is optional and unverified live.** It needs a configured provider and the user's consent. No request has been sent to Groq or Ollama from this project.
-- **Row level security is not proven by an automated test.** The policies were read from the live database, and isolation was checked there with read-only SQL on 2026-12-04. The two-user test through the API has not been run.
+- **Row level security is tested on PostgreSQL, not on Supabase.** The policies are applied from `supabase/migrations` to an isolated PostgreSQL 16.2 server and exercised with two users by `tests/db_rls`. A request from one real account against another account's rows, through Supabase Auth and PostgREST, has not been run.
 - **No frontend tests, no coverage data, no continuous integration.**
 - **Rate limiting covers scan creation and Leon chat only.** Reads, report downloads and project writes are not limited by the API.
 - **No Content-Security-Policy.** Session tokens are kept in `localStorage`.

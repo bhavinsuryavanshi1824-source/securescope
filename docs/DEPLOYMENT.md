@@ -41,7 +41,6 @@ root (loaded by `backend/app/supabase_client.py`). It does not read `frontend/.e
 |---|---|---|
 | `SUPABASE_URL` | yes | `https://<project-ref>.supabase.co` |
 | `SUPABASE_ANON_KEY` | yes | Publishable anon key. Sent to Supabase as `apikey`; safe to expose. |
-| `SUPABASE_SERVICE_KEY` | no | Server-side only. Only enables `admin_create_user` in `supabase_client.py`. Leave unset unless that function is used. Never give it to the frontend. |
 | `SUPABASE_JWKS` | no | Replaces the signing keys fetched from Supabase. Used by the tests; leave unset in production or a key rotation will not be picked up. |
 
 #### Leon AI (optional, backend only)
@@ -258,9 +257,10 @@ setup message instead of a login page.
 
    `requirements.txt` pins the direct dependencies to the versions this release
    was tested with (Python 3.11.2). `requirements-dev.txt` installs the same
-   packages plus the PostgreSQL driver and a temporary PostgreSQL server that
-   `tests/db_rls` uses; neither is needed to run the API. `fastapi`, `uvicorn` and `supabase` at those
-   versions require Python 3.11 or newer, so 3.10 is no longer enough. Transitive
+   packages plus `pytest`, the PostgreSQL driver and a temporary PostgreSQL
+   server that `tests/db_rls` uses; none of the three is needed to run the API.
+   `fastapi` and `uvicorn` at those versions require Python 3.11 or newer, so
+   3.10 is no longer enough. Transitive
    dependencies are not pinned: a fresh install can resolve slightly different
    versions of them, so record the exact build command and, when a build has to
    be repeatable, the output of `pip freeze`.
@@ -613,11 +613,9 @@ active count.
 - **Jobs page polling.** The list refreshes every 3 seconds while a job is active
   and every 10 seconds while nothing is active, per visible tab. It does not use
   Supabase Realtime.
-- **Unused code and dependencies.** `frontend/src/Header.tsx`,
-  `frontend/src/Sidebar.tsx` and `frontend/src/Pages.tsx` are not imported.
-  `passlib[bcrypt]` and `supabase` in `requirements.txt` are not imported by the
-  backend, the script or the tests. `tests/unit/test_jwt_verification.py` holds a
-  truncated, unused RSA key string. Nothing was removed.
+- **Unused code.** `frontend/src/Header.tsx`, `frontend/src/Sidebar.tsx` and
+  `frontend/src/Pages.tsx` are not imported. `tests/unit/test_jwt_verification.py`
+  holds a truncated, unused RSA key string. Nothing was removed.
 - **Cosmetic gaps in the interface.** `row__error` and `row__progress` (Jobs
   page), `field--grow` and `toolbar__group--grow` (Projects page) are used
   without a matching CSS rule, so those elements fall back to the browser's

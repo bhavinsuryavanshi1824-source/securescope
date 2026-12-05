@@ -83,16 +83,18 @@ The full audit, with 123 recorded checks and 35 findings, is [SECURESCOPE_SECURI
 
 | Check | Rule |
 | --- | --- |
-| Signature | Verified with the project's JWK set |
+| Signature | Verified with the project's JWK set, by PyJWT 2.15.1 with `cryptography` |
 | Algorithm | Must be one the key type allows: `EC` keys allow ES256, `RSA` keys allow RS256, `oct` keys allow HS256. A token is checked only against the keys of the set whose type and `alg` allow its algorithm, and is refused when the set has no such key |
+| Key named by the token | A token that names a key is checked against that key alone |
+| Key size | A shared secret shorter than 32 bytes, or an RSA key shorter than 2048 bits, is not used |
 | Issuer | `{SUPABASE_URL}/auth/v1` |
 | Audience | `authenticated`, or the configured anon key |
-| Expiry | Required |
-| Subject | A token without `sub` is refused |
+| Expiry | Required; `nbf` is checked when present |
+| Subject | A token without `sub` is refused; a `sub` that is not a string is refused |
 
 - The JWK set is cached for one hour. A token that names an unknown key triggers one more fetch, at most once a minute, to cover key rotation.
-- A key set that cannot be loaded, or that contains no supported key, produces `503 Authentication is temporarily unavailable.` The frontend does not sign the user out on a `503`.
-- `python-jose 3.5.0` has an unpatched advisory about algorithm confusion when algorithms are not restricted (PYSEC-2026-4298, CVE-2026-85394). The allow-list above is the mitigation, and since 2026-12-05 the library is never handed a key of the wrong type. Replacing the library is still planned; see [Known security limitations](#known-security-limitations).
+- A key set that cannot be loaded, that contains no supported key, or whose keys cannot be used, produces `503 Authentication is temporarily unavailable.` The frontend does not sign the user out on a `503`.
+- `iat` is not treated as a validity constraint, so a token minted by a clock a moment ahead of this server is accepted. `nbf` and `exp` are checked with no leeway.
 
 ### Account-level settings
 
@@ -131,7 +133,7 @@ Status codes:
 - `404` when row level security hides the row.
 - `403` when the row is visible but the API's ownership check refuses it. With row level security enabled, another user's row is invisible, so a `403` appears only if a policy is missing or the caller holds the `admin` role.
 
-The `admin` role is inert for ordinary tokens. Routes treat `role == "admin"` as a bypass, but the role comes from the token's `role` claim, which Supabase sets to `authenticated` or `anon`. No ordinary token reaches that branch. `admin_create_user` in `supabase_client.py` sets `app_metadata.role` on a user, which is a different claim; a user created that way is an ordinary user to every route.
+The `admin` role is inert for ordinary tokens. Routes treat `role == "admin"` as a bypass, but the role comes from the token's `role` claim, which Supabase sets to `authenticated` or `anon`. No ordinary token reaches that branch, and `app_metadata.role`, which a user may carry, is not read.
 
 No route accepts a user id in a request body or query. Leon's chat and consent bodies reject unknown fields, so a client cannot name a user, a scan or a purpose.
 
@@ -153,9 +155,9 @@ Row level security is the first authorization layer and the API's checks are the
 
 ## Service-role key
 
-- No route uses the service-role key. Every data request carries the caller's access token.
-- The key is read only to decide whether to define `admin_create_user` in `backend/app/supabase_client.py`. No route, test or script calls that function.
-- The key bypasses row level security. It must stay server-side, must never be placed in a `VITE_*` variable and should be left unset unless `admin_create_user` is used.
+- The backend does not read a service-role key. Every data request carries the caller's access token, and `SUPABASE_SERVICE_KEY` is in no module, in neither `.env.example` nor the deployment guide's variable list.
+- The helper that used the key, `admin_create_user`, was removed on 2026-12-05. No route, test or script called it.
+- A service-role key bypasses row level security. If one is ever introduced it must stay server-side and must never be placed in a `VITE_*` variable.
 - The audit found no service-role key in the repository or in the frontend build configuration.
 
 ## Scanner safety
@@ -270,7 +272,7 @@ A refusal is `429` with a `Retry-After` header and creates nothing. No other end
 - No API key, password, token or private key is committed. A pattern scan of the tracked files by the audit found only variable names, comments and placeholders.
 - `.env` files are ignored by Git and excluded from the Docker image. The two `.env.example` files contain placeholders.
 - The browser bundle contains the Supabase URL and the anon key only.
-- `LEON_API_KEY` and `SUPABASE_SERVICE_KEY` are read by the backend only.
+- `LEON_API_KEY` is read by the backend only. The backend reads no service-role key.
 - `SUPABASE_JWKS` replaces the fetched signing keys. It is used by the tests and must stay unset in production, or a key rotation is missed.
 
 ## Known security limitations
@@ -279,8 +281,8 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 
 | ID | Severity | Limitation | Status |
 | --- | --- | --- | --- |
-| F-01 | High (conditional) | Transitive Python dependencies are not pinned, and three of them have Critical advisories in versions the running image may contain. The image could not be inspected | Open. `certifi` is in the TLS trust path of every backend call. A fresh `pip-audit` of the pinned `requirements.txt` on 2026-12-05 found no advisory outside the JWT stack (F-02); the running image was not inspected |
-| F-02 | Medium | `python-jose 3.5.0` has an unpatched Critical advisory. Mitigated by the algorithm allow-list; the project signs with ES256 | Open. `pip-audit` on 2026-12-05 reports PYSEC-2026-4298 (CVE-2026-85394) for `python-jose 3.5.0` and PYSEC-2026-1325 (CVE-2024-23342) for `ecdsa 0.19.2`, both without a fix version; the `ecdsa` advisory is a timing attack on signing, and the backend only verifies signatures. The verifier now also gives a token only to the keys that match its algorithm. The library has not been replaced |
+| F-01 | High (conditional) | Transitive Python dependencies are not pinned, and three of them have Critical advisories in versions the running image may contain. The image could not be inspected | Open. `certifi` is in the TLS trust path of every backend call. `pip-audit` reports no known vulnerability in `requirements.txt` or `requirements-dev.txt` on 2026-12-05, after the change in F-02; the running image was not inspected |
+| F-02 | Medium | `python-jose 3.5.0` has an unpatched Critical advisory. Mitigated by the algorithm allow-list; the project signs with ES256 | Addressed on this branch: token verification uses `PyJWT[crypto]==2.15.1`, and `python-jose` and its `ecdsa` dependency are no longer installed. The allow-list and the key selection by algorithm are unchanged |
 | F-03 to F-06 | Medium | Weak password policy, no CAPTCHA, no MFA, no re-authentication for a password change | Open |
 | F-07 | Medium | No Content-Security-Policy while session tokens are in `localStorage` | Open |
 | F-08 | Medium | Rate limiting covers scan creation and Leon chat only, and is per process | Open |
@@ -295,8 +297,8 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | F-17 | Low | The Google OAuth client secret is readable in plaintext through the Supabase management API. The value was not recorded | Open. Rotation is advised if the tool output was shared |
 | F-18 | Low | A Vercel environment variable named after the Supabase project reference has an unknown purpose. Its value was not decrypted | Open |
 | F-19 | Low | Unreachable code in `supabase_client.py` decoded tokens without verification. It could not run as written | Addressed on this branch: the dead code and the `_decode_unverified` helper in `auth.py` are removed, so no backend code reads a token's claims without verifying it |
-| F-20 | Low | `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image and are not used by the application | Open |
-| F-21 | Low | Legacy SQLite modules with a default JWT secret remain in the repository. They are not imported and are excluded from the image | Open |
+| F-20 | Low | `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image and are not used by the application | Addressed on this branch: `passlib[bcrypt]` and `supabase` are removed, and `pytest` is in `requirements-dev.txt` only |
+| F-21 | Low | Legacy SQLite modules with a default JWT secret remain in the repository. They are not imported and are excluded from the image | Addressed on this branch: `backend/app/config.py`, `database.py` and `database_extended.py` and their test are removed |
 | F-22 | Low | The live isolation test is not runnable as written and would create accounts on the target project | Addressed on this branch: the file is replaced by `tests/api_authz`, `tests/db_rls` and `tests/hosted`. The hosted suite creates no accounts, needs a disposable project, and has not been run |
 | F-23 to F-25 | Low | Leon: limited prompt-injection resistance, per-minute limits only, conversation kept after consent is withdrawn | Open |
 | F-26 | Low | No session inactivity or absolute lifetime | Open |
@@ -307,8 +309,8 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | Control | How it was checked | Date | Status |
 | --- | --- | --- | --- |
 | Token verification | Offline tests with a test signing key; source review | 2026-12-04 | Implemented |
-| Token algorithm confusion | `tests/unit/test_token_verification.py`: HS256 tokens signed with the EC public key in PEM, DER, JWK and raw form, against a set with only the EC key and a set that also holds an `oct` key | 2026-12-05 | Refused |
-| Dependency advisories | `pip-audit -r requirements.txt`; `npm audit` in `frontend/` | 2026-12-05 | Python: 3 findings in 2 packages, all in the JWT stack (F-02). Frontend: none after the lockfile update |
+| Token algorithm confusion | `tests/unit/test_token_verification.py`: HS256 tokens signed with the EC public key in PEM, DER, JWK and raw form, against a set with only the EC key and a set that also holds an `oct` key | 2026-12-05 | Refused, with python-jose and with PyJWT |
+| Dependency advisories | `pip-audit -r requirements.txt` and `-r requirements-dev.txt`; `npm audit` in `frontend/` | 2026-12-05 | Python: none, after the move to PyJWT (F-02). Frontend: none, after the lockfile update |
 | API ownership checks | `tests/api_authz`: two users on every data route, with the stand-in's row level security on and off | 2026-12-05 | Implemented |
 | Authentication of every protected route | `tests/api_authz/test_authentication.py` | 2026-12-05 | Implemented |
 | Row level security policies | Read from the live database | 2026-12-05 | Present |
@@ -332,8 +334,8 @@ None of the following is implemented. They are the audit's proposals, grouped by
 | Priority | Recommendation |
 | --- | --- |
 | Verify now | Inspect the running image's dependency versions; confirm the backend's deployed commit and environment; rotate the Google client secret if the audit output was shared; identify the Vercel variable named after the project reference |
-| High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; Dependabot, secret scanning and push protection; plan the `python-jose` migration |
-| Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; remove the unused dependencies (the dead code is removed on this branch, F-19); add MFA |
+| High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; Dependabot, secret scanning and push protection |
+| Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; add MFA |
 | Governance | Make the deployed branch the default branch, sign commits, record the deployed commit for both frontend and backend, pin the base image digest |
 
 ## Reporting a vulnerability

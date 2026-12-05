@@ -18,7 +18,7 @@ The status words match [docs/README.md](README.md#how-to-read-the-status-words):
 | Email and password sign-in, session persistence, token refresh, sign-out on a refused token | `frontend/src/AuthContext.tsx`, `supabase.ts` | Source review; recorded browser checks of 2026-12-04 used a local stand-in for Supabase |
 | Google sign-in with PKCE and a callback page | `oauth.ts`, `AuthRoutes.tsx` | Source review; the same recorded browser checks |
 | Password reset with a `/reset-confirm` page | `ForgotPassword.tsx`, `AuthRoutes.tsx` | Source review; the same recorded browser checks |
-| Access-token verification against the project's JWK set, with key rotation | `backend/app/token_verification.py` | 25 offline tests |
+| Access-token verification against the project's JWK set, with key rotation | `backend/app/token_verification.py` | 33 offline tests |
 | Projects: list, create, rename, delete | `routers/projects.py`, `ProjectsPage.tsx` | 17 offline tests |
 | Demo assessment and loopback Nmap scan as background jobs | `jobs.py`, `scanner/scanner.py` | 14 and 9 offline tests; one recorded real scan of loopback on 2026-12-04 |
 | Job lifecycle and stale-job handling | `jobs.py`, `JobsPage.tsx` | 19 offline tests |
@@ -78,7 +78,6 @@ Nothing in this section is implemented.
 | Item | Why |
 | --- | --- |
 | Lock transitive Python dependencies and pin the base image | Two builds can resolve different packages (audit F-01) |
-| Replace `python-jose` with a maintained library | The pinned version has an unpatched advisory (F-02) |
 | Content-Security-Policy, HSTS and Permissions-Policy | Session tokens are in `localStorage` (F-07) |
 | Rate limits for all authenticated routes, and a shared store for the limits | Only scan creation and Leon chat are limited, per process (F-08) |
 | Disable the public API documentation in production | `/docs` and `/openapi.json` are public (F-11) |
@@ -86,7 +85,6 @@ Nothing in this section is implemented.
 | Validate identifiers as UUIDs | Filter values are built from path and query input (F-13) |
 | Cap the size of findings, and add `CHECK` constraints | Report generation is unbounded (F-14, F-15) |
 | Stronger account settings: password policy, CAPTCHA, re-authentication, session timeouts, notification emails | Recorded by the audit (F-03 to F-06, F-26, F-28) |
-| Remove the unused dependencies and the legacy SQLite modules | The dead unverified decoding is removed (F-19); `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image, and the SQLite modules are unused (F-20, F-21) |
 
 ### Architecture
 

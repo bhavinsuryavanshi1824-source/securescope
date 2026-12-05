@@ -24,11 +24,12 @@ Each entry has the same shape:
 - [11. Frontend navigation without a router](#11-frontend-navigation-without-a-router)
 - [12. One origin in production instead of CORS](#12-one-origin-in-production-instead-of-cors)
 - [13. Fixed error messages for projects and reports](#13-fixed-error-messages-for-projects-and-reports)
-- [14. python-jose with an explicit algorithm allow-list](#14-python-jose-with-an-explicit-algorithm-allow-list)
+- [14. PyJWT with an explicit algorithm allow-list](#14-pyjwt-with-an-explicit-algorithm-allow-list)
 - [15. Direct dependencies pinned, transitive dependencies not](#15-direct-dependencies-pinned-transitive-dependencies-not)
 - [16. Offline tests with a PostgREST stand-in](#16-offline-tests-with-a-postgrest-stand-in)
 - [17. A baseline migration that recreates the live schema](#17-a-baseline-migration-that-recreates-the-live-schema)
 - [18. Four test suites, by what they run against](#18-four-test-suites-by-what-they-run-against)
+- [19. No service-role key in the backend](#19-no-service-role-key-in-the-backend)
 
 ## 1. Supabase Auth instead of custom authentication
 
@@ -246,21 +247,22 @@ Each entry has the same shape:
 
 **Limits today.** A failed scan stores the exception text, up to 500 characters, in `jobs.error`, so database wording can appear there.
 
-## 14. python-jose with an explicit algorithm allow-list
+## 14. PyJWT with an explicit algorithm allow-list
 
-**Evidence.** `requirements.txt` pins `python-jose==3.5.0`; `backend/app/token_verification.py` (`_ALGORITHMS_BY_KEY_TYPE`, `allowed_algorithms`, `keys_for_algorithm`).
+**Evidence.** `requirements.txt` pins `PyJWT[crypto]==2.15.1`; `backend/app/token_verification.py` (`_ALGORITHMS_BY_KEY_TYPE`, `allowed_algorithms`, `keys_for_algorithm`, `_DECODE_OPTIONS`).
 
-**Recorded reason.** "The algorithms each JWK key type may be used with. A token's algorithm has to match the type of the key that verifies it, which is what stops a token signed with some other algorithm from being accepted."
+**Recorded reason.** "The algorithms each JWK key type may be used with. A token's algorithm has to match the type of the key that verifies it, which is what stops a token signed with some other algorithm from being accepted." The library was replaced on 2026-12-05: "python-jose 3.5.0 has an unpatched advisory with no fix version (PYSEC-2026-4298, CVE-2026-85394), and it brings ecdsa, which has one of its own."
 
 **Trade-offs.**
 
 | Gives | Costs |
 | --- | --- |
-| The library is small and its behaviour is covered by 36 offline test functions (`tests/unit/test_token_verification.py` and `tests/unit/test_jwt_verification.py`) | The pinned version has an unpatched Critical advisory about algorithm confusion when algorithms are not restricted |
-| The allow-list is derived from the key set, so a project that signs with ES256 accepts only ES256 | The mitigation is in this application's code, not in the library: an `oct` key in the set allows HS256 for tokens signed with that key's secret |
-| Since 2026-12-05 a token is given only to the keys whose type and `alg` allow its algorithm, so the library never sees a key of the wrong type | A key that names an `alg` its type cannot verify is ignored |
+| The library is maintained and has no known advisory; `pip-audit` reports none for `requirements.txt` | PyJWT validates more claims than python-jose did: a `sub` or `jti` that is not a string is refused |
+| The allow-list is derived from the key set, so a project that signs with ES256 accepts only ES256 | An `oct` key in the set allows HS256 for tokens signed with that key's secret |
+| A token is given only to the keys whose type and `alg` allow its algorithm, so the library never sees a key of the wrong type | A key that names an `alg` its type cannot verify is ignored |
+| A key that is too short or malformed is not used, and a key set with no usable key is a server error | A project whose shared secret is shorter than 32 bytes can no longer be verified by this backend |
 
-**Limits today.** `pip-audit` on 2026-12-05 reports PYSEC-2026-4298 for `python-jose 3.5.0` and PYSEC-2026-1325 for `ecdsa 0.19.2`, both without a fix version. The audit recommends migrating to a maintained library; that has not been done. The audience check also accepts the anon key, which no issued token uses.
+**Limits today.** `iat` is not checked, so a token minted by a clock a moment ahead of this server is accepted; `nbf` and `exp` are checked with no leeway. The audience check also accepts the anon key, which no issued token uses. The change was verified by 33 test functions in `tests/unit/test_token_verification.py` and 6 in `tests/unit/test_jwt_verification.py`, in an environment without python-jose.
 
 ## 15. Direct dependencies pinned, transitive dependencies not
 
@@ -272,10 +274,10 @@ Each entry has the same shape:
 
 | Gives | Costs |
 | --- | --- |
-| The eight pinned direct dependencies install at the tested versions | The remaining packages are resolved at build time, so two builds can differ |
+| The five pinned direct dependencies install at the tested versions | The remaining packages are resolved at build time, so two builds can differ |
 | The one known incompatibility is documented and constrained | No lockfile or hash pinning exists |
 
-**Limits today.** The audit's highest finding is that three transitive packages have Critical advisories in versions the running image may contain, and the image could not be inspected. `pytest` is used only by the test suite; `passlib[bcrypt]` and `supabase` are pinned in the same file and are not imported by the backend, the scripts or the tests.
+**Limits today.** The audit's highest finding is that three transitive packages have Critical advisories in versions the running image may contain, and the image could not be inspected. `pip-audit` reports no known vulnerability for the pinned set on 2026-12-05; the running image was not inspected. `pytest` is in `requirements-dev.txt`, which the production image does not install.
 
 ## 16. Offline tests with a PostgREST stand-in
 
@@ -324,3 +326,18 @@ Each entry has the same shape:
 | The hosted suite is optional and skips with the reason printed | It has not been run, so the Supabase side is unproven |
 
 **Limits today.** The `auth.uid()` and `auth.role()` the database suite uses are the test stub's, which read the claims the way Supabase's functions do. PostgREST itself is not exercised locally.
+
+## 19. No service-role key in the backend
+
+**Evidence.** `backend/app/supabase_client.py` (no `SUPABASE_SERVICE_KEY`, no `admin_create_user`); `.env.example`; `docs/SECURITY.md`, "Service-role key".
+
+**Recorded reason.** `admin_create_user` "was the only code that read `SUPABASE_SERVICE_KEY`, and no route, test or script called it". It was removed on 2026-12-05 with the three module constants it used.
+
+**Trade-offs.**
+
+| Gives | Costs |
+| --- | --- |
+| The backend holds no key that bypasses row level security, so a leak of its environment cannot expose every user's rows | An administrative action that needs to bypass the policies, such as reading a user's rows for support, has no path in this backend |
+| One secret fewer to configure, rotate and document | A future admin feature has to add the key back, with its own review |
+
+**Limits today.** The database's `service_role` still bypasses the policies for anything that connects with it directly, such as the Supabase dashboard and the migration tool.

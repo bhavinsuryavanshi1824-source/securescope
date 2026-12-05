@@ -161,11 +161,11 @@ Response conventions:
 
 | Check | Implementation |
 | --- | --- |
-| Signature | `jose.jwt.decode` with the project's JWK set. |
+| Signature | `PyJWT` with the project's JWK set. |
 | Algorithm | The allowed algorithms are derived from the key types present in the JWK set (`EC` to ES256/384/512, `RSA` to RS256/384/512, `oct` to HS256/384/512), narrowed to ES256, RS256 and HS256. A token whose algorithm does not match its key type is refused. |
 | Issuer | Must be `{SUPABASE_URL}/auth/v1`. |
 | Audience | Must be `authenticated` or the configured anon key. |
-| Expiry | Required. |
+| Expiry | Required; `nbf` is checked when present. |
 | Subject | A token without `sub` is refused. |
 
 Key handling:
