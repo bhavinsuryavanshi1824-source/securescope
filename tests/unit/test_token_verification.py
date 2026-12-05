@@ -683,7 +683,8 @@ def test_other_users_rows_stay_hidden_for_es256_tokens(supabase, es256_project):
 
 def test_user_requests_never_carry_the_service_role_key(supabase, es256_project, monkeypatch):
     service_key = "service-role-secret-value"
-    monkeypatch.setattr(supabase_client, "SUPABASE_SERVICE_KEY", service_key)
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", service_key)
+    assert not hasattr(supabase_client, "SUPABASE_SERVICE_KEY")
     token = es256_token(es256_project)
 
     queued = client.post("/scans/demo", headers=_auth(token))

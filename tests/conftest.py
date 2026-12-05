@@ -9,8 +9,6 @@ from tests.support import JWKS
 os.environ["SUPABASE_URL"] = "https://example.supabase.co"
 os.environ["SUPABASE_ANON_KEY"] = "example-anon-key"
 os.environ["SUPABASE_JWKS"] = json.dumps(JWKS)
-# No test in the default suites may hold a service key.
-os.environ.pop("SUPABASE_SERVICE_KEY", None)
 
 import pytest
 

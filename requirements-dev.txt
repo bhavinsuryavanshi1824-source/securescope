@@ -3,6 +3,10 @@
 
 -r requirements.txt
 
+# The test runner. It is not in requirements.txt, so the production image
+# does not carry it.
+pytest==9.2.0
+
 # tests/db_rls: the PostgreSQL driver.
 psycopg[binary]==3.3.9
 

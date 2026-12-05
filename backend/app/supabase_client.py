@@ -31,12 +31,6 @@ def _get_supabase_anon_key() -> str:
         raise RuntimeError('SUPABASE_ANON_KEY not set')
     return key
 
-SUPABASE_URL = os.getenv('SUPABASE_URL')
-SUPABASE_ANON_KEY = os.getenv('SUPABASE_ANON_KEY')
-SUPABASE_SERVICE_KEY = os.getenv('SUPABASE_SERVICE_KEY')  # optional, for admin ops
-
-# Runtime checks moved to runtime functions to allow test monkeypatching
-
 # Upstream statuses that describe the caller's own request and are relayed as-is.
 # Everything else (5xx, unreachable host) is reported as 502 Bad Gateway.
 _RELAYED_STATUSES = {400, 401, 403, 404, 409, 422}
@@ -333,28 +327,3 @@ def delete_job(job_id: str, token: str) -> None:
 def delete_jobs_for_scan(scan_id: str, token: str) -> None:
     """Delete the jobs that produced a scan."""
     _request('DELETE', '/jobs', token, params={'scan_id': f'eq.{scan_id}'})
-
-# ---------- Admin helper (requires service role key) ----------
-if SUPABASE_SERVICE_KEY:
-    def _admin_header() -> Dict[str, str]:
-        return {'apikey': SUPABASE_SERVICE_KEY, 'Authorization': f'Bearer {SUPABASE_SERVICE_KEY}'}
-
-    def admin_create_user(email: str, password: str, role: str = 'admin') -> Dict[str, Any]:
-        """Create a user with the service key, then set app_metadata.role.
-        This is **server‑side only** and must never be exposed to the client.
-        """
-        url = f"{SUPABASE_URL}/auth/v1/signup"
-        payload = {'email': email, 'password': password}
-        with httpx.Client() as client:
-            resp = client.post(url, headers=_admin_header(), json=payload)
-            resp.raise_for_status()
-            user = resp.json()['user']
-            uid = user['id']
-        meta_url = f"{SUPABASE_URL}/auth/v1/admin/users/{uid}"
-        meta_payload = {'app_metadata': {'role': role}}
-        with httpx.Client() as client:
-            meta_resp = client.put(meta_url, headers=_admin_header(), json=meta_payload)
-            meta_resp.raise_for_status()
-            return meta_resp.json()
-else:
-    admin_create_user = None  # type: ignore
