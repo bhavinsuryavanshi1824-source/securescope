@@ -1,9 +1,10 @@
 """Helpers shared by the test suites.
 
-``create_token`` mints an HS256 access token with the test signing key that
-``tests/conftest.py`` publishes through ``SUPABASE_JWKS``. The API verifies it
-the way it verifies a Supabase token, so a test acts as any user by setting
-``sub`` and, for the admin authorization path, ``role``.
+``create_token`` mints an HS256 access token with the test signing key
+``TEST_SECRET``, which ``tests/conftest.py`` publishes through
+``SUPABASE_JWKS``. The API verifies it the way it verifies a Supabase token,
+so a test acts as any user by setting ``sub`` and, for the admin
+authorization path, ``role``.
 """
 
 from __future__ import annotations
@@ -11,12 +12,13 @@ from __future__ import annotations
 import os
 import time
 
-from jose import jwt
-from jose.utils import base64url_encode
+import jwt
+from jwt.utils import base64url_encode
 
 # The key tests/conftest.py publishes as SUPABASE_JWKS. It exists only so the
-# suite can verify tokens offline; it is not a key of any project.
-TEST_SECRET = "test-secret-key"
+# suite can verify tokens offline; it is not a key of any project. It is at
+# least 32 bytes long, the shortest secret the verifier accepts for HS256.
+TEST_SECRET = "test-secret-key-of-at-least-32-bytes"
 TEST_KEY_ID = "test-key"
 
 JWKS = {

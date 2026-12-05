@@ -17,8 +17,9 @@ import time
 from typing import Any, Dict, List, Optional
 
 import httpx
-from jose import jwt as jose_jwt
-from jose.exceptions import JOSEError
+import jwt as pyjwt
+from jwt import PyJWK
+from jwt.exceptions import InvalidKeyError, PyJWTError
 
 JWKS_PATH = '/auth/v1/.well-known/jwks.json'
 JWKS_TIMEOUT_SECONDS = 5.0
@@ -145,7 +146,7 @@ def keys_for_algorithm(jwks: Dict[str, Any], algorithm: Any) -> Dict[str, Any]:
     verifies HMAC, an ``EC`` or ``RSA`` key verifies its signature
     algorithms, and a key that names an ``alg`` verifies only that one. The
     token is checked against these keys alone, so it is never handed to a key
-    of another type, whatever the JOSE library would do with it.
+    of another type, whatever the JWT library would do with it.
     """
     if not isinstance(algorithm, str) or algorithm not in _SUPPORTED_ALGORITHMS:
         return {"keys": []}
@@ -167,8 +168,8 @@ def keys_for_algorithm(jwks: Dict[str, Any], algorithm: Any) -> Dict[str, Any]:
 def _token_kid(token: str) -> Optional[str]:
     """Return the key id a token names, without verifying the token."""
     try:
-        kid = jose_jwt.get_unverified_header(token).get('kid')
-    except (JOSEError, ValueError, TypeError):
+        kid = pyjwt.get_unverified_header(token).get('kid')
+    except (PyJWTError, ValueError, TypeError):
         return None
     return kid if isinstance(kid, str) else None
 
@@ -191,6 +192,23 @@ def _key_set_with(kid: str) -> Optional[Dict[str, Any]]:
         return get_jwks(force=True)
 
 
+# How PyJWT is asked to check a token. The signature is always verified; these
+# settings cover the claims.
+_DECODE_OPTIONS = {
+    # The audience is checked after decoding, because a token may carry more
+    # than one audience and this application accepts two.
+    'verify_aud': False,
+    # iat records when a token was issued; it is not a validity constraint,
+    # and a token minted by a clock a moment ahead of this server would
+    # otherwise be refused. nbf, which does mean "not before", is checked.
+    'verify_iat': False,
+    'require': ['exp', 'iss'],
+    # A shared secret shorter than the hash it feeds, or an RSA key shorter
+    # than 2048 bits, is refused instead of warned about.
+    'enforce_minimum_key_length': True,
+}
+
+
 def _decode(
     token: str,
     jwks: Dict[str, Any],
@@ -206,49 +224,71 @@ def _decode(
         )
 
     try:
-        algorithm = jose_jwt.get_unverified_header(token).get('alg')
-    except (JOSEError, ValueError, TypeError) as exc:
+        header = pyjwt.get_unverified_header(token)
+    except (PyJWTError, ValueError, TypeError) as exc:
         raise TokenError('The access token is not valid.') from exc
+    algorithm = header.get('alg')
 
-    # Only the keys that can verify this algorithm are offered to the JOSE
-    # library, and only that algorithm is allowed. A token whose algorithm
-    # the key set has no key for, such as HS256 next to an EC key, is
-    # refused here instead of being handed to a key of the wrong type.
-    keys = keys_for_algorithm(jwks, algorithm)
-    if not keys['keys']:
+    # Only the keys that can verify this algorithm are used, and only that
+    # algorithm is allowed. A token whose algorithm the key set has no key
+    # for, such as HS256 next to an EC key, is refused here instead of being
+    # handed to a key of the wrong type.
+    keys = keys_for_algorithm(jwks, algorithm)['keys']
+    if not keys:
         raise TokenError('The access token is not valid.')
 
-    try:
-        payload = jose_jwt.decode(
-            token,
-            keys,
-            algorithms=[algorithm],
-            options={
-                # The audience is checked below, because a token may carry
-                # more than one audience.
-                'verify_aud': False,
-                # at_hash ties an ID token to an access token. It means
-                # nothing inside an access token, and python-jose rejects any
-                # token that carries it unless the access token is supplied.
-                'verify_at_hash': False,
-                'require_exp': True,
-                'require_iss': True,
-            },
-            issuer=issuer,
-        )
-    except (JOSEError, ValueError, TypeError) as exc:
-        # JOSEError covers every jose error, including the JWKError raised for
-        # a token whose algorithm does not fit the key it names. Anything that
-        # is not understood is rejected rather than allowed through.
-        raise TokenError('The access token is not valid.') from exc
+    # A token that names a key is checked against that key alone. A token
+    # that names no key, or one none of the candidates has, is tried against
+    # each of them in turn.
+    kid = header.get('kid')
+    named = [key for key in keys if key.get('kid') == kid] if isinstance(kid, str) else []
+    candidates = named or keys
 
-    aud = payload.get('aud')
-    aud_values = aud if isinstance(aud, list) else [aud]
-    if not any(
-        value in audiences for value in aud_values if isinstance(value, str)
-    ):
-        raise TokenError('The access token was issued for a different audience.')
-    return payload
+    error: Optional[BaseException] = None
+    usable = False
+    for jwk in candidates:
+        try:
+            key = PyJWK.from_dict(jwk, algorithm)
+        except (PyJWTError, ValueError, TypeError) as exc:
+            # The key cannot be loaded at all.
+            error = error or exc
+            continue
+        try:
+            payload = pyjwt.decode(
+                token,
+                key,
+                algorithms=[algorithm],
+                options=_DECODE_OPTIONS,
+                issuer=issuer,
+            )
+        except InvalidKeyError as exc:
+            # The key loaded but cannot be used: it is too short, or of the
+            # wrong shape for the algorithm.
+            error = error or exc
+            continue
+        except (PyJWTError, ValueError, TypeError) as exc:
+            # Anything that is not understood is rejected rather than allowed
+            # through. Another key of the set may still verify the token.
+            usable = True
+            error = exc
+            continue
+        usable = True
+
+        aud = payload.get('aud')
+        aud_values = aud if isinstance(aud, list) else [aud]
+        if not any(
+            value in audiences for value in aud_values if isinstance(value, str)
+        ):
+            raise TokenError('The access token was issued for a different audience.')
+        return payload
+
+    if not usable:
+        # Every key the token could have been verified with is unusable, which
+        # is a problem with the key set rather than with the caller.
+        raise SigningKeysUnavailable(
+            'The project does not publish a usable signing key.'
+        ) from error
+    raise TokenError('The access token is not valid.') from error
 
 
 def verify_access_token(

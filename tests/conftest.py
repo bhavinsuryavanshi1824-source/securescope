@@ -1,5 +1,6 @@
 import os, json, pathlib
-from jose.utils import base64url_encode
+
+from tests.support import JWKS
 
 # The suites that run by default must never reach a real Supabase project,
 # whatever is exported in the shell or written in .env, so these three
@@ -7,9 +8,7 @@ from jose.utils import base64url_encode
 # project's values for the duration of its own tests.
 os.environ["SUPABASE_URL"] = "https://example.supabase.co"
 os.environ["SUPABASE_ANON_KEY"] = "example-anon-key"
-os.environ["SUPABASE_JWKS"] = json.dumps({
-    "keys": [{"kty": "oct", "k": base64url_encode(b"test-secret-key").decode(), "alg": "HS256", "kid": "test-key"}]
-})
+os.environ["SUPABASE_JWKS"] = json.dumps(JWKS)
 # No test in the default suites may hold a service key.
 os.environ.pop("SUPABASE_SERVICE_KEY", None)
 

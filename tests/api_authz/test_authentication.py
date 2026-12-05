@@ -10,8 +10,8 @@ from __future__ import annotations
 import os
 import time
 
+import jwt
 import pytest
-from jose import jwt
 
 from tests.support import TEST_KEY_ID, TEST_SECRET, create_token
 
@@ -49,7 +49,7 @@ def _signed_with_another_secret(kid: str) -> str:
             "iss": f"{os.environ['SUPABASE_URL']}/auth/v1",
             "exp": int(time.time()) + 3600,
         },
-        "another-secret",
+        "another-secret-of-at-least-32-bytes",
         algorithm="HS256",
         headers={"kid": kid},
     )

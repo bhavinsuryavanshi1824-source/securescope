@@ -5,13 +5,14 @@ exercise ``backend.app.supabase_client``, the routers and the scan worker
 together. It is test-only: the application never falls back to a local store.
 """
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
-from jose import jwt
+from jwt import api_jws
 
 _OWNER_COLUMN = "owner_id"
 _RESERVED_PARAMS = {"order", "limit", "offset", "select"}
@@ -36,7 +37,10 @@ def _token_owner(headers: Optional[Dict[str, str]]) -> Optional[str]:
     authorization = (headers or {}).get("Authorization", "")
     token = authorization.removeprefix("Bearer ")
     try:
-        return jwt.get_unverified_claims(token).get("sub")
+        # The API has already verified the token. This only reads who it is
+        # for, the way PostgREST reads the claims of a request it is given.
+        payload = api_jws.decode_complete(token, options={"verify_signature": False})["payload"]
+        return json.loads(payload).get("sub")
     except Exception:
         return None
 

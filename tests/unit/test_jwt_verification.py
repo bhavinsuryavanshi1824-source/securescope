@@ -2,8 +2,8 @@
 
 import json
 
+import jwt
 import pytest
-from jose import jwt
 
 from backend.app.supabase_client import verify_token, _load_jwks
 from tests.support import JWKS, create_token
@@ -54,7 +54,7 @@ def test_wrong_issuer():
 
 def test_forged_token_wrong_signature():
     # Sign with a different secret
-    token = jwt.encode({"sub": "user-123"}, 'different-secret', algorithm='HS256')
+    token = jwt.encode({"sub": "user-123"}, 'different-secret-of-at-least-32-bytes', algorithm='HS256')
     with pytest.raises(RuntimeError):
         verify_token(token)
 

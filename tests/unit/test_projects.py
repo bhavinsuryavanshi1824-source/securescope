@@ -1,8 +1,8 @@
-import os, json, logging, pytest
+import json, logging, pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.supabase_client import SupabaseError
-from tests.support import create_token
+from tests.support import JWKS, create_token
 
 client = TestClient(app)
 
@@ -10,7 +10,7 @@ client = TestClient(app)
 def env(monkeypatch):
     monkeypatch.setenv('SUPABASE_URL', 'https://example.supabase.co')
     monkeypatch.setenv('SUPABASE_ANON_KEY', 'example-anon-key')
-    monkeypatch.setenv('SUPABASE_JWKS', json.dumps({"keys":[{"kty":"oct","k":"dGVzdC1zZWNyZXQta2V5","alg":"HS256","kid":"test-key"}]}))
+    monkeypatch.setenv('SUPABASE_JWKS', json.dumps(JWKS))
 
 @pytest.fixture
 def token():

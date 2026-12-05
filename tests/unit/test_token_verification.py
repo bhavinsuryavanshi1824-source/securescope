@@ -12,11 +12,14 @@ import json
 import threading
 import time
 
-import ecdsa
 import httpx
+import jwt
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
-from jose import jwk, jwt
+from jwt import PyJWK
+from jwt.algorithms import ECAlgorithm
 
 from backend.app import supabase_client, token_verification
 from backend.app.auth import verify_supabase_jwt
@@ -75,18 +78,25 @@ def _jwks_response(url, document):
 
 @pytest.fixture(scope="module")
 def signing_key():
-    return ecdsa.SigningKey.generate(curve=ecdsa.NIST256p)
+    return ec.generate_private_key(ec.SECP256R1())
 
 
 @pytest.fixture(scope="module")
 def other_signing_key():
-    return ecdsa.SigningKey.generate(curve=ecdsa.NIST256p)
+    return ec.generate_private_key(ec.SECP256R1())
 
 
 def public_jwk(signing_key, kid=KID):
     """Return the public half of a signing key as a JWK, as Supabase publishes it."""
-    public = jwk.construct(signing_key.to_pem().decode(), "ES256").public_key().to_dict()
+    public = json.loads(ECAlgorithm.to_jwk(signing_key.public_key()))
     return {**public, "kid": kid, "alg": "ES256", "use": "sig", "key_ops": ["verify"]}
+
+
+def public_pem(signing_key):
+    """The public half of a signing key, PEM encoded."""
+    return signing_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
 
 
 def es256_token(signing_key, kid=KID, drop=(), **overrides):
@@ -109,12 +119,7 @@ def es256_token(signing_key, kid=KID, drop=(), **overrides):
     claims.update(overrides)
     for name in drop:
         claims.pop(name, None)
-    return jwt.encode(
-        claims,
-        signing_key.to_pem().decode(),
-        algorithm="ES256",
-        headers={"kid": kid},
-    )
+    return jwt.encode(claims, signing_key, algorithm="ES256", headers={"kid": kid})
 
 
 def _b64(data):
@@ -193,10 +198,13 @@ def test_real_project_key_set_allows_es256_only():
 
 
 def test_real_project_key_is_usable_for_verification():
-    key = jwk.construct(REAL_PROJECT_JWKS["keys"][0], "ES256")
+    key = PyJWK.from_dict(REAL_PROJECT_JWKS["keys"][0], "ES256").key
+    pem = key.public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
 
-    assert key.to_pem().decode().startswith("-----BEGIN PUBLIC KEY-----")
-    assert key.to_dict()["crv"] == "P-256"
+    assert pem.decode().startswith("-----BEGIN PUBLIC KEY-----")
+    assert REAL_PROJECT_JWKS["keys"][0]["crv"] == "P-256"
 
 
 def test_token_not_signed_by_the_real_project_key_is_rejected(real_project, other_signing_key):
@@ -211,12 +219,17 @@ def test_token_not_signed_by_the_real_project_key_is_rejected(real_project, othe
 
 def public_key_as_hmac_secret(jwk_dict, form):
     """The public key of ``jwk_dict`` in a form an HMAC secret could be."""
-    key = jwk.construct(jwk_dict, "ES256")
+    key = PyJWK.from_dict(jwk_dict, "ES256").key
     return {
-        "pem": key.to_pem(),
-        # A DER public key without PEM armor is the form python-jose accepts
-        # as an HMAC secret (CVE-2026-85394).
-        "der": ecdsa.VerifyingKey.from_pem(key.to_pem()).to_der(),
+        "pem": key.public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        ),
+        # A DER public key without PEM armor is the form python-jose accepted
+        # as an HMAC secret (CVE-2026-85394). The verifier builds its keys from
+        # the JWK set alone, so this form is refused like the others.
+        "der": key.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        ),
         "jwk": json.dumps(jwk_dict).encode(),
         "coordinates": (
             base64.urlsafe_b64decode(jwk_dict["x"] + "==")
@@ -249,7 +262,7 @@ def test_real_project_key_set_rejects_an_unsigned_token(real_project):
 
 
 OCT_KID = "test-oct-key"
-OCT_SECRET = b"a-shared-secret"
+OCT_SECRET = b"a-shared-secret-of-at-least-32-bytes"
 
 
 @pytest.fixture
@@ -323,6 +336,50 @@ def test_a_key_that_names_another_algorithm_is_not_used(monkeypatch):
 
     with pytest.raises(TokenError):
         verify_supabase_jwt(hs256_token(OCT_SECRET, kid=OCT_KID))
+
+
+def test_a_token_is_checked_against_the_key_it_names(monkeypatch, signing_key, other_signing_key):
+    jwks = {"keys": [public_jwk(signing_key), public_jwk(other_signing_key, kid="other-key")]}
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps(jwks))
+    token_verification.reset_cache()
+
+    # Signed with the second key, but naming the first one.
+    with pytest.raises(TokenError):
+        verify_supabase_jwt(es256_token(other_signing_key, kid=KID))
+
+    # Each key still verifies the tokens that name it.
+    assert verify_supabase_jwt(es256_token(signing_key))["sub"] == "user-123"
+    assert verify_supabase_jwt(es256_token(other_signing_key, kid="other-key"))["sub"] == "user-123"
+
+
+def test_a_key_that_cannot_be_loaded_is_a_server_error(monkeypatch, signing_key):
+    unusable = {**public_jwk(signing_key), "x": ""}
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"keys": [unusable]}))
+    token_verification.reset_cache()
+
+    response = client.get("/scans/", headers=_auth(es256_token(signing_key)))
+
+    assert response.status_code == 503
+    with pytest.raises(SigningKeysUnavailable):
+        verify_supabase_jwt(es256_token(signing_key))
+
+
+def test_a_shared_secret_shorter_than_the_hash_is_not_used(monkeypatch):
+    short = {"kty": "oct", "k": _b64(b"too-short"), "alg": "HS256", "kid": OCT_KID}
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"keys": [short]}))
+    token_verification.reset_cache()
+
+    response = client.get("/scans/", headers=_auth(hs256_token(b"too-short", kid=OCT_KID)))
+
+    assert response.status_code == 503
+    with pytest.raises(SigningKeysUnavailable):
+        verify_supabase_jwt(hs256_token(b"too-short", kid=OCT_KID))
 
 
 # ---------- ES256 tokens through the API ----------
@@ -405,11 +462,10 @@ def test_malformed_tokens_are_rejected(supabase, es256_project, token):
 
 
 def test_confused_algorithm_is_rejected_not_crashed(es256_project):
-    public_pem = jwk.construct(es256_project.to_pem().decode(), "ES256").public_key().to_pem()
-    token = hs256_token(public_pem)
+    token = hs256_token(public_pem(es256_project))
 
-    # The key set holds no key for HS256, so the token is refused before
-    # python-jose is handed a key of the wrong type.
+    # The key set holds no key for HS256, so the token is refused before any
+    # key is used.
     response = client.get("/scans/", headers=_auth(token))
 
     assert response.status_code == 401
@@ -423,14 +479,13 @@ def test_unsigned_token_is_rejected(supabase, es256_project):
 
 
 def test_auth_and_data_client_judge_tokens_identically(es256_project, other_signing_key):
-    public_pem = jwk.construct(es256_project.to_pem().decode(), "ES256").public_key().to_pem()
     cases = {
         "valid": (es256_token(es256_project), True),
         "expired": (es256_token(es256_project, exp=int(time.time()) - 10), False),
         "wrong issuer": (es256_token(es256_project, iss="https://evil.example/auth/v1"), False),
         "wrong audience": (es256_token(es256_project, aud="anon"), False),
         "forged": (es256_token(other_signing_key), False),
-        "confused algorithm": (hs256_token(public_pem), False),
+        "confused algorithm": (hs256_token(public_pem(es256_project)), False),
         "unsigned": (unsigned_token(), False),
     }
 
