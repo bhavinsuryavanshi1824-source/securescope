@@ -219,15 +219,15 @@ cd securescope
 
 ### 2. Create the database
 
-The repository does **not** contain the SQL that creates the `scans`, `jobs` and `projects` tables. The two files in `supabase/migrations/` add columns, indexes and policies to tables that must already exist; on an empty project the first file stops with an error.
+`supabase/migrations/` holds three files. Run them in filename order on a new project, with `supabase db push` or by running each file in the Supabase SQL editor:
 
-To set up a new project:
+1. `20261201000000_securescope_baseline_schema.sql` creates the `scans`, `jobs` and `projects` tables, their indexes, row level security, the 18 policies and the table privileges.
+2. `20261203000000_securescope_app_schema.sql` aligns a database that already has the tables with the application.
+3. `20261203000100_securescope_rls_policies.sql` adds the owner policies that are missing.
 
-1. Run the six baseline statements recorded in [docs/RELEASE_READINESS.md, Appendix A](docs/RELEASE_READINESS.md#appendix-a--baseline-migrations). They create the three tables and the first policies.
-2. Run `supabase/migrations/20261203000000_securescope_app_schema.sql`. It adds the project link, the scan summary and the job tracking columns. It is safe to run again and drops nothing.
-3. Run `supabase/migrations/20261203000100_securescope_rls_policies.sql`. It enables row level security and creates an owner policy for each table and command that does not already have one.
+On an empty database the first file builds the whole schema and the other two add nothing. Every statement is guarded, so running the files again changes nothing.
 
-The result matches the schema read from the live project on 2026-12-05 (columns, keys, indexes, row level security flags and 18 policies). This sequence has not been executed on an empty database from this repository. See [docs/DATABASE.md](docs/DATABASE.md) for the full schema and the caveats.
+This was checked on 2026-12-05 on an isolated PostgreSQL 16.2 server by `tests/db_rls/test_migrations.py`, which compares the result with the schema read from the live project (columns, keys, indexes, row level security flags and 18 policies). It has not been run on a Supabase project. The live project was created earlier from the statements recorded in [docs/RELEASE_READINESS.md, Appendix A](docs/RELEASE_READINESS.md#appendix-a--baseline-migrations). See [docs/DATABASE.md](docs/DATABASE.md) for the full schema and the caveats.
 
 ### 3. Configure Supabase Auth
 
@@ -371,6 +371,7 @@ Nothing here is scheduled. The full list, with the reason for each item, is in [
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Implemented, needs verification, planned |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment guide and environment variables |
 | [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md) | Dated record of release candidate 1 (2026-12-04) |
+| [docs/BASELINE.md](docs/BASELINE.md) | Backend, frontend and database baselines recorded before the Phase 2 changes |
 | [SECURESCOPE_SECURITY_AUDIT.md](SECURESCOPE_SECURITY_AUDIT.md) | Security audit of 2026-12-05 |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability |
 

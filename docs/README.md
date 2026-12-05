@@ -26,6 +26,7 @@ SecureScope AI is a release candidate. These documents describe the code on the 
 | --- | --- | --- |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Environment variables, backend and frontend deployment, Supabase and Google configuration, Nmap, single-process jobs | Current guide. The opening paragraph describes the hosted instance (Vercel frontend, Render API) and what the guide does not record about it. Section 5's URL configuration values are a snapshot of 2026-12-04, not confirmed current. |
 | [RELEASE_READINESS.md](RELEASE_READINESS.md) | Test results, database and migration status, security findings and release steps for release candidate 1 | Dated record of 2026-12-04 at commit `4eca8d5`. It predates the Leon commits and the hosted deployment. Appendix A holds the baseline table-creation SQL. |
+| [BASELINE.md](BASELINE.md) | Backend, frontend and database baselines, and what they showed was wrong or missing | Dated record of 2026-12-05 at commit `c1ea3f1`, before the Phase 2 changes. |
 | [redesign/COMPONENT_RESEARCH.md](redesign/COMPONENT_RESEARCH.md) | Third-party interface components that were reviewed, with licences and bundle sizes | Current |
 | [../SECURESCOPE_SECURITY_AUDIT.md](../SECURESCOPE_SECURITY_AUDIT.md) | Read-only security audit: 123 recorded checks and 35 findings | Dated record of 2026-12-05 at commit `67500b2` |
 | [../SECURITY.md](../SECURITY.md) | How to report a vulnerability | Current |
@@ -44,6 +45,6 @@ SecureScope AI is a release candidate. These documents describe the code on the 
 
 - That the application detects vulnerabilities. It discovers open ports and applies rule-based triage.
 - That real scans can reach a private network. They are restricted to loopback addresses.
-- That row level security is proven by an automated test. The live isolation test is not runnable as written.
+- That row level security is proven against Supabase itself. The policies are tested on an isolated PostgreSQL server (`tests/db_rls`); no request from one real account against another account's rows has been made through Supabase Auth and PostgREST.
 - That Leon has been used with a live provider. No request has been sent to Groq or Ollama from this project.
 - Any test coverage percentage, user count, uptime or performance figure. None has been measured.
