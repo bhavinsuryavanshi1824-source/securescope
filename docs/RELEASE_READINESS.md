@@ -8,6 +8,8 @@ This file records status, decisions and gaps. The step-by-step instructions for 
 
 **Update, 2026-12-05.** The test files named in this record have moved: every `tests/test_*.py` named below is now under `tests/unit/`, except `tests/test_supabase_rls.py`, which has been removed and replaced by the suites described in `docs/TESTING.md`. The API metadata and `frontend/package.json` now hold the `VERSION` value `1.6.0` (section 12), and `.github/workflows/ci.yml` and `.github/dependabot.yml` have been added. The results in section 1 are the ones recorded on 2026-12-04 and are not restated.
 
+**Update, 2026-12-05, after the release.** Release 1.6.0 was merged into `main` by pull request #1 (merge commit `358cd76`), tagged `v1.6.0`, and deployed: the frontend from `main` on Vercel, the API on Render. The statements in this file that describe the state before that — the uncommitted working tree, `main` at `4eca8d5`, the absent hosting configuration — are historical. The hosted instance was not exercised end to end, and the items marked open in sections 6 and 7 still apply unless [SECURITY.md](SECURITY.md) records them as addressed.
+
 ## Release checkpoint and production readiness
 
 These are two different decisions, and this file answers them separately.

@@ -1,14 +1,15 @@
 # Production deployment guide
 
-SecureScope AI is a release candidate. A hosted instance is configured: Vercel
-serves the frontend at `https://securescope-delta.vercel.app`, and
-`frontend/vercel.json` forwards `/api`, `/scans`, `/jobs` and `/health` to the
-API on Render at `https://securescope-api-et4p.onrender.com`, so the browser
-makes same-origin requests and CORS does not apply (sections 3 and 4). When this
-guide was reviewed on 2026-12-05 the frontend answered with the sign-in page;
-the API did not answer from the documentation environment. This guide does not
-record which commit the hosted instance runs, which environment values it has,
-or the result of any check in section 10.
+SecureScope AI 1.6.0 is released on `main` and tagged `v1.6.0`. A hosted
+instance is configured: Vercel serves the frontend at
+`https://securescope-delta.vercel.app`, and `frontend/vercel.json` forwards
+`/api`, `/scans`, `/jobs` and `/health` to the API on Render at
+`https://securescope-api-et4p.onrender.com`, so the browser makes same-origin
+requests and CORS does not apply (sections 3 and 4). When this guide was
+reviewed on 2026-12-05 the frontend answered with the sign-in page and the API
+answered on `/` and `/health`. This guide does not record which commit the
+hosted instance runs, which environment values it has, or the result of any
+check in section 10.
 
 The connected Supabase project has the changes of the two
 `supabase/migrations/20261203*` files applied outside its migration history
@@ -386,9 +387,11 @@ All of this is a production setting change and **needs approval**.
 | Redirect URLs | `http://localhost:5173/**` | `https://<production-origin>/oauth/callback` and `https://<production-origin>/reset-confirm` |
 
 The development column is a historical snapshot of what the connected project
-had on 2026-12-04, not a confirmed current configuration. This guide has not
-read the project's authentication settings since that date; check the values in
-the Supabase dashboard before relying on them.
+had on 2026-12-04. The project's settings were read again, read-only, on
+2026-12-05: the Site URL is the production origin and the Redirect URLs are
+`<production-origin>/oauth/callback`, `<production-origin>/reset-confirm` and
+`http://localhost:5173/**`. Check the values in the Supabase dashboard before
+relying on them.
 
 - The Site URL is where email confirmation links return, and the default target
   when no `redirectTo` is given. Supabase's own guidance is to set it to the
@@ -653,17 +656,22 @@ active count.
       Python 3.11: `python -m venv .venv` then
       `.venv/bin/python -m pip install -r requirements.txt`.
 
-## 11. Recovering this release candidate
+## 11. Recovering this release
 
-The release candidate is committed on branch `arena/e57bb86c-securescope`.
-`83058e1` holds the backend-availability work and `8e2a031` the profile menu,
-Settings and Leon AI. The commits after them include the Leon consent changes,
-the Groq and Ollama provider support, the Leon page changes and the security
-audit of 2026-12-05. `main` is at `4eca8d5` and was not changed; the annotated
-tag `v1.6.0-rc.1` on the remote is on `e3a48e7`. `git log` on the branch is the
-full history.
+Release 1.6.0 is on `main`: pull request #1 merged the branch
+`arena/e57bb86c-securescope` into `main` on 2026-12-05. `83058e1` holds the
+backend-availability work and `8e2a031` the profile menu, Settings and Leon AI.
+The commits after them include the Leon consent changes, the Groq and Ollama
+provider support, the Leon page changes, the security audit of 2026-12-05, and
+the database baseline migration, the test suites, the move to PyJWT, the
+removal of unused packages and legacy modules, the GitHub Actions workflow and
+Dependabot. `main` is at the merge commit `358cd76`. The annotated tags on the
+remote are `v1.6.0` on `358cd76` and `v1.6.0-rc.1` on `e3a48e7`. `git log` on
+`main` is the full history.
 
-To recover or deploy the candidate, check out the branch, review `git log` and
-`git status`, and tag the commit you are deploying. The commit the hosted
-instance runs is not recorded in this guide, so check it against the branch
-before relying on this document for that deployment.
+To recover or deploy this release, check out the tag `v1.6.0`, or `main` at
+`358cd76`, and review `git log` and `git status`. Vercel's production branch is
+`main` and its root directory is `frontend`; the backend image for Render is
+built from the `Dockerfile`. The commit the hosted instance runs is not
+recorded in this guide, so check it against `main` before relying on this
+document for that deployment.

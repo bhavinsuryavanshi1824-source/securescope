@@ -1,12 +1,12 @@
 # Security
 
-This document describes the security controls that exist in the code on the branch `arena/e57bb86c-securescope`, and the limits of what has been verified. It separates three things:
+This document describes the security controls that exist in the released code (`main`, tag `v1.6.0`), and the limits of what has been verified. It separates three things:
 
 - **Implemented:** a control that is in the repository or in the live configuration.
 - **Not verified:** a control that exists but has not been exercised against a live service.
 - **Recommendation:** a change that has not been made. Recommendations are collected at the end and are not described as if they were in place.
 
-The full audit, with 123 recorded checks and 35 findings, is [SECURESCOPE_SECURITY_AUDIT.md](../SECURESCOPE_SECURITY_AUDIT.md). The audit was made on 2026-12-05 against commit `67500b2`, which is the code described here; the only later commit adds the audit report itself.
+The full audit, with 123 recorded checks and 35 findings, is [SECURESCOPE_SECURITY_AUDIT.md](../SECURESCOPE_SECURITY_AUDIT.md). The audit was made on 2026-12-05 against commit `67500b2`. The code changed after that commit, and this document describes the released code: the changes are the ones marked "Addressed" in the findings table (F-02, F-16, F-19 to F-22) and one later fix to the timing of the first signing-key refresh (`cb538c0`), which is not a finding. The test suites in [TESTING.md](TESTING.md) were run against the released code on 2026-12-05. The audit report itself describes the earlier state and was not rewritten.
 
 ## Contents
 
@@ -286,15 +286,15 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | F-03 to F-06 | Medium | Weak password policy, no CAPTCHA, no MFA, no re-authentication for a password change | Open |
 | F-07 | Medium | No Content-Security-Policy while session tokens are in `localStorage` | Open |
 | F-08 | Medium | Rate limiting covers scan creation and Leon chat only, and is per process | Open |
-| F-09 | Medium | No dependency scanning, secret scanning or push protection on the repository | Partly addressed on this branch: `.github/dependabot.yml` asks Dependabot for weekly updates of the Python requirements, `frontend/package-lock.json` and the workflow's actions; Dependabot reads it from the default branch. Secret scanning and push protection are repository settings and are not changed |
-| F-10 | Low | The deployed frontend commit is unsigned and is not on the default branch | Open |
+| F-09 | Medium | No dependency scanning, secret scanning or push protection on the repository | Partly addressed: `.github/dependabot.yml` asks Dependabot for weekly updates of the Python requirements, `frontend/package-lock.json` and the workflow's actions. It is on `main` since the release, and Dependabot has opened update pull requests from it. Secret scanning and push protection are repository settings and are not changed |
+| F-10 | Low | The deployed frontend commit is unsigned and is not on the default branch | Partly addressed: the deployed frontend is built from `main` at `358cd76`, a GitHub-verified merge commit. The branch commits it merges, including `6b3d3fb`, are unsigned, and the API's deployed commit could not be established |
 | F-11 | Low | API documentation is public | Open |
 | F-12 | Low | Scan, finding and job routes relay database error messages | Open |
 | F-13 | Low | Identifiers are not validated as UUIDs before they are used in PostgREST filters | Open |
 | F-14 | Low | Report generation is unbounded: a user can store a very large findings array and request it repeatedly | Open |
 | F-15 | Low | Table grants are broader than needed and there are no `CHECK` constraints | Open |
 | F-16 | Low | The live schema was changed outside the migration history, and the baseline migrations are not in the repository | Addressed on this branch for new databases: `supabase/migrations/20261201000000_securescope_baseline_schema.sql` builds the schema on an empty database. The live project's history still lacks all three files |
-| F-17 | Low | The Google OAuth client secret is readable in plaintext through the Supabase management API. The value was not recorded | Open. Rotation is advised if the tool output was shared |
+| F-17 | Low | The Google OAuth client secret is readable in plaintext through the Supabase management API. The value was not recorded | Open. The management tool returned the secret again on 2026-12-05, when the release was closed. It is not in the repository; rotate it in the Google Cloud console and enter the new value in Supabase |
 | F-18 | Low | A Vercel environment variable named after the Supabase project reference has an unknown purpose. Its value was not decrypted | Open |
 | F-19 | Low | Unreachable code in `supabase_client.py` decoded tokens without verification. It could not run as written | Addressed on this branch: the dead code and the `_decode_unverified` helper in `auth.py` are removed, so no backend code reads a token's claims without verifying it |
 | F-20 | Low | `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image and are not used by the application | Addressed on this branch: `passlib[bcrypt]` and `supabase` are removed, and `pytest` is in `requirements-dev.txt` only |
@@ -321,6 +321,7 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | Leon consent gates, context bounds, screens | Offline tests with a mocked provider | 2026-12-04 | Implemented; not exercised with a live provider |
 | Browser rendering of user data | Source review: no `innerHTML`, `dangerouslySetInnerHTML` or `eval` in `frontend/src` | 2026-12-05 | Implemented; no browser test |
 | Page response headers | Review of `frontend/vercel.json`; the live response could not be captured | 2026-12-05 | Configured; not captured |
+| Hosted frontend and API | The production frontend and `/`, `/health`, `/docs`, `/redoc` and `/openapi.json` on the hosted API were read; the API's OpenAPI document equals the one this release builds | 2026-12-05 | Reachable; the API documentation is public (F-11); no signed-in request was made |
 | Render environment, logs and image | No access | — | Not verified |
 | Dependency versions in the running image | No access | — | Not verified |
 | Sign-in, Google sign-in and email delivery against the live project | Not run | — | Not verified |
@@ -333,10 +334,10 @@ None of the following is implemented. They are the audit's proposals, grouped by
 
 | Priority | Recommendation |
 | --- | --- |
-| Verify now | Inspect the running image's dependency versions; confirm the backend's deployed commit and environment; rotate the Google client secret if the audit output was shared; identify the Vercel variable named after the project reference |
+| Verify now | Inspect the running image's dependency versions; confirm the backend's deployed commit and environment; rotate the Google client secret (F-17); identify the Vercel variable named after the project reference |
 | High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; secret scanning and push protection |
 | Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; add MFA |
-| Governance | Make the deployed branch the default branch, sign commits, record the deployed commit for both frontend and backend, pin the base image digest |
+| Governance | Sign commits, record the deployed commit for the backend, pin the base image digest |
 
 ## Reporting a vulnerability
 

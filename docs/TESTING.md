@@ -246,9 +246,9 @@ The record states that the skipped test was the admin test in the old `tests/tes
 
 The browser checks and the two scripts are not in the repository, so their results cannot be reproduced from it.
 
-### 2026-12-05: this branch
+### 2026-12-05: release 1.6.0
 
-Recorded on the branch `arena/e57bb86c-securescope` with Python 3.11.2, Node 22.22.3 and PostgreSQL 16.2 from `pgserver` 0.1.4.
+Recorded on the branch `arena/e57bb86c-securescope` at `6b3d3fb`, the code released as `v1.6.0`, with Python 3.11.2, Node 22.22.3 and PostgreSQL 16.2 from `pgserver` 0.1.4.
 
 | Check | Command | Result |
 | --- | --- | --- |

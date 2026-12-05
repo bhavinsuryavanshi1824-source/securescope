@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the system as implemented on the branch `arena/e57bb86c-securescope` at commit `c748d79` (2026-12-05). Every component named here exists in the repository; planned components are described only in [ROADMAP.md](ROADMAP.md).
+This document describes the system as implemented in release `1.6.0` on `main` (merge commit `358cd76`, 2026-12-05). It was written on the branch `arena/e57bb86c-securescope` and last revised at `3f84526`; the later commits up to `6b3d3fb` changed version metadata, the CI workflow and the timing of the first signing-key refresh, not the components described here. Every component named here exists in the repository; planned components are described only in [ROADMAP.md](ROADMAP.md).
 
 ## Contents
 

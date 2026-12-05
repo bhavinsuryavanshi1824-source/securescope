@@ -30,7 +30,7 @@ The status words match [docs/README.md](README.md#how-to-read-the-status-words):
 | Leon: consent gates, bounded data summary, keyword screens, provider adapter, conversation store | `backend/app/leon/`, `LeonPage.tsx` | 86 offline tests with a mocked provider |
 | Settings: account details, password and session controls, privacy with the Leon data-sharing switches, application information | `SettingsPage.tsx` | Source review |
 | Backend availability indicator | `lib/backendHealth.ts`, `components/BackendStatus.tsx` | Source review |
-| Deployment configuration for Vercel and Render | `frontend/vercel.json`, `Dockerfile` | The frontend was reachable on 2026-12-05; the API was not |
+| Deployment configuration for Vercel and Render | `frontend/vercel.json`, `Dockerfile` | The frontend and the API were both reachable on 2026-12-05; the API's deployed commit was not inspected |
 | Continuous integration: backend tests, frontend lint, type-check and build | `.github/workflows/ci.yml` | The workflow's run on the pull request into `main`, 2026-12-05 |
 | Weekly dependency update proposals for Python, npm and GitHub Actions | `.github/dependabot.yml` | Configuration review; Dependabot reads it from the default branch |
 
@@ -44,7 +44,7 @@ These items exist but have not been confirmed against a live service. Each one i
 | Hosted row level security test | `tests/hosted` is written and skips with a clear reason, but it has not been run | Configure a disposable Supabase project with two users and run `pytest -m hosted` |
 | Leon with a live provider | No request has been sent to Groq or Ollama | Configure a provider, consent, and ask a question; check the evidence label and the data sent |
 | Sign-in against the live project | Real Supabase sign-in (email and Google) has not been run against the real project, and delivery of confirmation and password-reset emails is unproven (`docs/RELEASE_READINESS.md`, section 3) | Sign in on the production origin with email and with Google, reload, sign out; request a password reset and follow the emailed link |
-| The hosted API | It did not answer from the documentation environment on 2026-12-05, so its availability, its deployed commit, its environment variables and its installed package versions are unknown | Inspect the Render service; compare the image with the branch |
+| The hosted API | It answered on `/` and `/health` on 2026-12-05 and its OpenAPI document equals the one this release builds, but its deployed commit, its environment variables and its installed package versions are unknown | Inspect the Render service; compare the image with the branch |
 | Transitive dependency versions | Three transitive packages have advisories in versions the image may contain (audit F-01) | Read the installed versions in the running image |
 | Frontend behaviour in a browser | There is no automated browser test; the recorded checks used scripts that are not in the repository | Add browser tests, or re-run the checks and commit the scripts |
 | Fresh database setup on Supabase | The three files in `supabase/migrations` were applied to an isolated PostgreSQL 16.2 server on 2026-12-05 and produced the documented schema. They have not been applied to a Supabase project | Apply `supabase/migrations` to a new project and compare the schema with `docs/DATABASE.md` |
@@ -58,8 +58,6 @@ Nothing in this section is implemented.
 
 | Item | Why |
 | --- | --- |
-| Make the default branch hold the current application | The public repository shows an older version on `main` |
-| Update `docs/DEPLOYMENT.md` and `docs/RELEASE_READINESS.md` | Both contain statements that were true before the first deployment |
 | Add the verification scripts, or remove their results from the documents | Recorded results cannot be reproduced from the repository |
 | Add a licence | The repository has none, so all rights are reserved by default |
 | Add screenshots | The README describes images that do not exist yet |

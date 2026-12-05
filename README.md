@@ -4,7 +4,7 @@ SecureScope AI is an educational network assessment dashboard. It discovers open
 
 The application is a React and TypeScript single-page app, a FastAPI backend and a Supabase project (Auth plus PostgreSQL with row level security). It is built for learning and for authorised assessment of the machine it runs on. It is **not** a vulnerability scanner: it does not match CVEs, test for exploits or verify TLS configuration.
 
-> **Project status (2026-12-05).** Release candidate `1.6.0`. The application described here is on the branch `arena/e57bb86c-securescope`. The default branch `main` still holds the first commit and does not contain this version. The frontend has no tests, and the backend tests and the frontend checks run in GitHub Actions on pull requests into `main`; see [Known limitations](#known-limitations) and [docs/TESTING.md](docs/TESTING.md).
+> **Project status (2026-12-05).** Release `1.6.0` is on `main`, tagged `v1.6.0`, and deployed to the hosted instance described under [Deployment overview](#deployment-overview). The hosted instance has not been exercised end to end: sign-in, a scan, a report download and two-user isolation against the live Supabase project have not been run. The frontend has no tests, and the backend tests and the frontend checks run in GitHub Actions on pull requests into `main` and on every push to `main`; see [Known limitations](#known-limitations) and [docs/TESTING.md](docs/TESTING.md).
 
 ## Contents
 
@@ -331,7 +331,7 @@ The last recorded results and their date are in [docs/TESTING.md](docs/TESTING.m
 
 The backend must run as a single process: a scan job is executed by the process that received the request, and the scan limits are counted per process. The API's CORS list contains four localhost origins only, which is why the frontend and the API are served from one origin in production.
 
-A hosted instance is configured at `https://securescope-delta.vercel.app` (frontend) with the API at `https://securescope-api-et4p.onrender.com`. The frontend was reachable when this README was written; the API did not answer from the documentation environment, so no claim is made about its current availability or about which commit it runs. The step-by-step guide is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+A hosted instance is configured at `https://securescope-delta.vercel.app` (frontend) with the API at `https://securescope-api-et4p.onrender.com`. On 2026-12-05 the frontend answered with the sign-in page, the Vercel production deployment was built from `main` at `358cd76`, and the API answered on `/` and `/health` with an OpenAPI document equal to the one this release builds. Which commit the API runs, its environment values and its installed package versions were not inspected, and no signed-in request has been made against the hosted instance. The step-by-step guide is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Known limitations
 
@@ -371,7 +371,7 @@ Nothing here is scheduled. The full list, with the reason for each item, is in [
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Technical decisions, reasons, trade-offs |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Implemented, needs verification, planned |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment guide and environment variables |
-| [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md) | Dated record of release candidate 1 (2026-12-04) |
+| [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md) | Dated record of release candidate 1 (2026-12-04), with a note added after the release |
 | [docs/BASELINE.md](docs/BASELINE.md) | Backend, frontend and database baselines recorded before the Phase 2 changes |
 | [SECURESCOPE_SECURITY_AUDIT.md](SECURESCOPE_SECURITY_AUDIT.md) | Security audit of 2026-12-05 |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability |
