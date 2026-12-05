@@ -262,7 +262,7 @@ Each entry has the same shape:
 | A token is given only to the keys whose type and `alg` allow its algorithm, so the library never sees a key of the wrong type | A key that names an `alg` its type cannot verify is ignored |
 | A key that is too short or malformed is not used, and a key set with no usable key is a server error | A project whose shared secret is shorter than 32 bytes can no longer be verified by this backend |
 
-**Limits today.** `iat` is not checked, so a token minted by a clock a moment ahead of this server is accepted; `nbf` and `exp` are checked with no leeway. The audience check also accepts the anon key, which no issued token uses. The change was verified by 33 test functions in `tests/unit/test_token_verification.py` and 6 in `tests/unit/test_jwt_verification.py`, in an environment without python-jose.
+**Limits today.** `iat` is not checked, so a token minted by a clock a moment ahead of this server is accepted; `nbf` and `exp` are checked with no leeway. The audience check also accepts the anon key, which no issued token uses. The change was verified by 34 test functions in `tests/unit/test_token_verification.py` and 6 in `tests/unit/test_jwt_verification.py`, in an environment without python-jose.
 
 ## 15. Direct dependencies pinned, transitive dependencies not
 

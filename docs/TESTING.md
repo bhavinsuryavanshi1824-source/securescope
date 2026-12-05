@@ -23,7 +23,7 @@ This document describes the tests that exist, how to run them, what was recorded
 
 | Suite | Directory | Marker | Needs | Collected cases |
 | --- | --- | --- | --- | --- |
-| Unit | `tests/unit` | `unit` | `requirements-dev.txt` | 474 |
+| Unit | `tests/unit` | `unit` | `requirements-dev.txt` | 475 |
 | API authorization | `tests/api_authz` | `api_authz` | `requirements-dev.txt` | 87 |
 | Database and row level security | `tests/db_rls` | `db_rls` | `requirements-dev.txt`, and a PostgreSQL server | 25 |
 | Hosted Supabase, optional | `tests/hosted` | `hosted` | A disposable Supabase project and two users | 10 |
@@ -38,7 +38,7 @@ One module or function at a time, with no network and no database. These are the
 | --- | --- | --- |
 | `test_leon.py` | 86 | Leon: authentication, configuration, data access and bounds, consent, safety screens, limits, conversations, the provider adapter, Groq response handling, Groq integration, Ollama, and that existing routes still answer |
 | `test_supabase_client.py` | 32 | The PostgREST client: request shapes, ordering, filters, error mapping, redirects, empty responses, missing configuration |
-| `test_token_verification.py` | 33 | ES256 tokens: signature, issuer, audience, expiry, subject, algorithm confusion against a set with one key type and a set with two, the key a token names, keys that cannot be used, unsigned tokens, key caching and rotation, signing-key outage, and that the auth dependency and the data client judge a token identically |
+| `test_token_verification.py` | 34 | ES256 tokens: signature, issuer, audience, expiry, subject, algorithm confusion against a set with one key type and a set with two, the key a token names, keys that cannot be used, unsigned tokens, key caching and rotation, the first refresh after start-up, signing-key outage, and that the auth dependency and the data client judge a token identically |
 | `test_reports.py` | 20 | CSV and PDF downloads, ownership, filename sanitisation, formula neutralisation, generic error handling |
 | `test_jobs.py` | 19 | Job routes, ordering, ownership with and without row level security, stale-job rules, deletion, authentication |
 | `test_projects.py` | 17 | Project CRUD, validation, ownership, and that database details stay out of error responses |
@@ -46,7 +46,7 @@ One module or function at a time, with no network and no database. These are the
 | `test_scans.py` | 14 | Demo and real scan flows, job transitions, loopback enforcement in the route and in the worker, project association, ownership, authentication |
 | `test_scanner.py` | 9 | Target validation, XML parsing of open ports, timeout, missing Nmap, the Windows fallback path |
 | `test_findings.py` | 8 | Findings list and single finding, ownership, malformed data |
-| `test_main.py` | 6 | Root and health responses, and that each route is registered once |
+| `test_main.py` | 7 | Root and health responses, that each route is registered once, and that the API version matches the `VERSION` file |
 | `test_jwt_verification.py` | 6 | Valid, expired, wrong audience, wrong issuer, forged and missing tokens |
 | `test_explanations.py` | 5 | Explanation, remediation and priority text, and that original fields are preserved |
 | `test_riskk_engine.py` | 4 | The scoring rules and the invalid-port case |
@@ -120,7 +120,7 @@ On Windows use `.venv\Scripts\python.exe`.
 
 Notes:
 
-- **Run from the repository root.** `pytest.ini` sets `testpaths = tests` and `pythonpath = .`, so `pytest` and `python -m pytest` collect the same 596 cases and nothing outside `tests/` is collected.
+- **Run from the repository root.** `pytest.ini` sets `testpaths = tests` and `pythonpath = .`, so `pytest` and `python -m pytest` collect the same 597 cases and nothing outside `tests/` is collected.
 - **`pytest` is pinned in `requirements-dev.txt`**, with the PostgreSQL driver and server the database tests need. `requirements.txt` holds only what the API runs with.
 - **The default suites never contact a Supabase project.** `tests/conftest.py` replaces `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_JWKS` with test values, whatever the shell exports or `.env` holds. Only `tests/hosted` uses a real project, and only when its own variables are set.
 - **The database tests skip when their requirements are missing**: without `psycopg`, or without a PostgreSQL server, the affected tests are skipped and say why (`pytest -rs`).
@@ -253,9 +253,9 @@ Recorded on the branch `arena/e57bb86c-securescope` with Python 3.11.2, Node 22.
 | Check | Command | Result |
 | --- | --- | --- |
 | Backend tests before the change | `.venv/bin/python -m pytest -q -rsxX` | 455 passed, 1 skipped, 1 xfailed, 1 warning in 3.59 s |
-| Backend tests, default run | `.venv/bin/python -m pytest -q -rsxX` | 585 passed, 10 skipped, 1 xfailed, 1 warning (about 9 s) |
-| Backend tests with a real-looking environment exported | `SUPABASE_URL=… SUPABASE_ANON_KEY=… SUPABASE_JWKS=… pytest -q` | 585 passed, 10 skipped, 1 xfailed, 1 warning |
-| Unit suite | `pytest -m unit -q` | 474 passed |
+| Backend tests, default run | `.venv/bin/python -m pytest -q -rsxX` | 586 passed, 10 skipped, 1 xfailed, 1 warning (about 9 s) |
+| Backend tests with a real-looking environment exported | `SUPABASE_URL=… SUPABASE_ANON_KEY=… SUPABASE_JWKS=… pytest -q` | 586 passed, 10 skipped, 1 xfailed, 1 warning |
+| Unit suite | `pytest -m unit -q` | 475 passed |
 | API authorization suite | `pytest -m api_authz -q` | 87 passed |
 | Database and row level security suite | `pytest -m db_rls -q -rsxX` | 24 passed, 1 xfailed (about 4 s) |
 | Policies switched off after the migrations (a one-off check that the tests can fail) | `pytest tests/db_rls/test_rls_policies.py -q` with a plugin that disables row level security | 11 of the 19 tests in the file failed, as expected |
@@ -267,8 +267,11 @@ Recorded on the branch `arena/e57bb86c-securescope` with Python 3.11.2, Node 22.
 | Frontend app info | `npm run check:app-info` | exit 0 |
 | Python dependency audit | `pip-audit -r requirements.txt` and `pip-audit -r requirements-dev.txt` | No known vulnerabilities found; 3 findings in 2 packages before the move to PyJWT (see [SECURITY.md](SECURITY.md#known-security-limitations)) |
 | Frontend dependency audit | `npm audit` | 10 findings before (1 critical, 9 moderate, all in development dependencies), none after `npm audit fix --package-lock-only` |
+| Continuous integration | The workflow's run on pull request #1 | Backend tests and frontend checks passed |
 
 The 10 skipped cases are the hosted suite. The xfailed case is the cross-owner project reference described in [DATABASE.md](DATABASE.md#cross-owner-references-are-possible). The warning is the Starlette deprecation notice about `httpx` in the test client.
+
+The first run of the workflow on the pull request failed three tests in `tests/unit/test_token_verification.py`. They passed on the development machine because they depended on how long the machine had been running: a key id that is not in the cache triggers one more fetch only when the last attempt was at least a minute ago, and the module recorded "no attempt yet" as `0.0` on a clock that counts from the machine's start. The runner had been up for less than a minute. The module now records "never" as minus infinity, and `test_the_first_refresh_is_allowed_on_a_machine_that_has_just_started` covers it.
 
 ## Known gaps
 

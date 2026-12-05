@@ -18,7 +18,7 @@ The status words match [docs/README.md](README.md#how-to-read-the-status-words):
 | Email and password sign-in, session persistence, token refresh, sign-out on a refused token | `frontend/src/AuthContext.tsx`, `supabase.ts` | Source review; recorded browser checks of 2026-12-04 used a local stand-in for Supabase |
 | Google sign-in with PKCE and a callback page | `oauth.ts`, `AuthRoutes.tsx` | Source review; the same recorded browser checks |
 | Password reset with a `/reset-confirm` page | `ForgotPassword.tsx`, `AuthRoutes.tsx` | Source review; the same recorded browser checks |
-| Access-token verification against the project's JWK set, with key rotation | `backend/app/token_verification.py` | 33 offline tests |
+| Access-token verification against the project's JWK set, with key rotation | `backend/app/token_verification.py` | 34 offline tests |
 | Projects: list, create, rename, delete | `routers/projects.py`, `ProjectsPage.tsx` | 17 offline tests |
 | Demo assessment and loopback Nmap scan as background jobs | `jobs.py`, `scanner/scanner.py` | 14 and 9 offline tests; one recorded real scan of loopback on 2026-12-04 |
 | Job lifecycle and stale-job handling | `jobs.py`, `JobsPage.tsx` | 19 offline tests |
