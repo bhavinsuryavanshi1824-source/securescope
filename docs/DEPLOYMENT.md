@@ -1,8 +1,19 @@
 # Production deployment guide
 
-SecureScope AI is a release candidate. Nothing in this guide has been applied to a
-production environment: no deployment was made, and no Supabase, Google Cloud or
-backend production setting was changed. Every value below is a placeholder.
+SecureScope AI is a release candidate. A hosted instance is configured: Vercel
+serves the frontend at `https://securescope-delta.vercel.app`, and
+`frontend/vercel.json` forwards `/api`, `/scans`, `/jobs` and `/health` to the
+API on Render at `https://securescope-api-et4p.onrender.com`, so the browser
+makes same-origin requests and CORS does not apply (sections 3 and 4). When this
+guide was reviewed on 2026-12-05 the frontend answered with the sign-in page;
+the API did not answer from the documentation environment. This guide does not
+record which commit the hosted instance runs, which environment values it has,
+or the result of any check in section 10.
+
+The connected Supabase project has the changes of the two
+`supabase/migrations/20261203*` files applied outside its migration history
+(section 5); no other change to a production setting is recorded here. Every
+value below is a placeholder.
 
 The steps that change production settings are marked **needs approval**.
 
@@ -367,13 +378,15 @@ All of this is a production setting change and **needs approval**.
 
 **Authentication → URL Configuration**
 
-| Setting | Development value (current) | Production value |
+| Setting | Development value (2026-12-04 snapshot) | Production value |
 |---|---|---|
 | Site URL | `http://localhost:5173/` | `https://<production-origin>` |
 | Redirect URLs | `http://localhost:5173/**` | `https://<production-origin>/oauth/callback` and `https://<production-origin>/reset-confirm` |
 
-The development values are what the connected project had on 2026-12-04; they
-were not changed for this release.
+The development column is a historical snapshot of what the connected project
+had on 2026-12-04, not a confirmed current configuration. This guide has not
+read the project's authentication settings since that date; check the values in
+the Supabase dashboard before relying on them.
 
 - The Site URL is where email confirmation links return, and the default target
   when no `redirectTo` is given. Supabase's own guidance is to set it to the
@@ -576,10 +589,17 @@ active count.
   (section 7). Demo findings are sample data.
 - **Rule-based risk engine.** The highest risk score is 4. The dashboard's risk
   index is computed in the frontend; the API has no aggregate.
-- **Rate limiting covers scan creation only.** `POST /scans/demo` and
-  `POST /scans/real` are limited per user (section 8). Reads, report downloads
-  and project writes are not rate limited by the API; only Supabase's own auth
-  rate limits apply to sign-in.
+- **Rate limiting covers scan creation and Leon chat only.** `POST /scans/demo`
+  and `POST /scans/real` are limited per user: 10 requests per 60 seconds, 2
+  active scans per user, no identical scan while one is active, and 8 active
+  scans per process (section 8). `POST /api/leon/chat` is limited to
+  `LEON_RATE_LIMIT_PER_MINUTE` questions per user per minute, 20 by default
+  (section 2); its `429` can also be the AI provider's own limit. No other
+  endpoint is rate limited by the API: not the public `/` and `/health`, nor
+  scan, finding, job and project reads and writes, report downloads, or the
+  Leon status, conversation and consent routes. Sign-in does not pass through
+  this API: it goes from the browser to Supabase Auth. Both request counters
+  live in the API process, so several instances would each count their own.
 - **CSV formula injection** is mitigated: a text cell that starts with `=`, `+`,
   `-` or `@`, after whitespace and control characters, is written with a leading
   apostrophe so spreadsheet software treats it as text. Numbers are unchanged.
@@ -636,11 +656,14 @@ active count.
 ## 11. Recovering this release candidate
 
 The release candidate is committed on branch `arena/e57bb86c-securescope`.
-`83058e1` holds the backend-availability work, `8e2a031` the profile menu,
-Settings and Leon AI, and one follow-up commit on top of them corrects the Leon
-sharing choices and this guide. `main` is at `4eca8d5` and was not changed; the
-annotated tag `v1.6.0-rc.1` is on `e3a48e7`. The two newest commits were not
-pushed: they exist in the working copy only.
+`83058e1` holds the backend-availability work and `8e2a031` the profile menu,
+Settings and Leon AI. The commits after them include the Leon consent changes,
+the Groq and Ollama provider support, the Leon page changes and the security
+audit of 2026-12-05. `main` is at `4eca8d5` and was not changed; the annotated
+tag `v1.6.0-rc.1` on the remote is on `e3a48e7`. `git log` on the branch is the
+full history.
 
 To recover or deploy the candidate, check out the branch, review `git log` and
-`git status`, and tag the commit you are deploying.
+`git status`, and tag the commit you are deploying. The commit the hosted
+instance runs is not recorded in this guide, so check it against the branch
+before relying on this document for that deployment.
