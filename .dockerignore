@@ -42,8 +42,3 @@ scratch
 .vscode
 .idea
 .DS_Store
-
-# Backend modules the running application does not import
-backend/app/config.py
-backend/app/database.py
-backend/app/database_extended.py

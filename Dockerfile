@@ -17,7 +17,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# .dockerignore keeps tests, caches and the unused SQLite modules out.
+# .dockerignore keeps tests, scripts, documentation and caches out.
 COPY backend ./backend
 
 # The scanner runs "nmap -sT" (connect scan), which needs no raw-socket
