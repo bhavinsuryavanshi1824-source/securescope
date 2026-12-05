@@ -1,4 +1,4 @@
-import { useAuth } from "./AuthContext";
+import { useAuth } from "./auth-context";
 
 export const Header = () => {
   const { user, logout } = useAuth();

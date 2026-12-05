@@ -1,5 +1,6 @@
 
 import ipaddress
+import os
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -25,14 +26,17 @@ def run_nmap_scan(target: str) -> list[dict]:
 
     nmap_path = shutil.which("nmap")
 
-    # Fallback for the standard Windows installation path.
+    # Fallback for the standard Windows installation path. It is only used
+    # when it exists; otherwise the message says what to do about it instead
+    # of reporting a path that could not be started.
     if nmap_path is None:
-        nmap_path = r"C:\Program Files (x86)\Nmap\nmap.exe"
-
-    if not shutil.which("nmap") and nmap_path == "nmap":
-        raise RuntimeError(
-            "Nmap was not found. Install Nmap or configure its PATH."
-        )
+        windows_default = r"C:\Program Files (x86)\Nmap\nmap.exe"
+        if os.path.exists(windows_default):
+            nmap_path = windows_default
+        else:
+            raise RuntimeError(
+                "Nmap was not found. Install Nmap or configure its PATH."
+            )
 
     command = [
         nmap_path,

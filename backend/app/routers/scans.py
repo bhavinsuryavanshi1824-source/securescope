@@ -1,28 +1,38 @@
-import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional
 
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+
+from backend.app.auth import get_current_user
+from backend.app.jobs import enqueue_scan
 from backend.app.supabase_client import (
-    insert_scan,
+    delete_jobs_for_scan,
+    delete_scan as supabase_delete_scan,
+    select_project,
+    select_scan,
     select_scans,
     update_scan as supabase_update_scan,
-    delete_scan as supabase_delete_scan,
 )
-from backend.app.auth import get_current_user
-from backend.risk_engine.engine import assess_finding
-from backend.risk_engine.explanations import explain_finding
-from backend.scanner.scanner import validate_target, run_nmap_scan
+from backend.scanner.scanner import validate_target
 
 router = APIRouter(prefix="/scans", tags=["scans"])
 
+
 class RealScanRequest(BaseModel):
     target: str = Field(..., description="Target IP or hostname for the real scan")
+    project_id: Optional[str] = None
 
-def enrich_finding(finding: Dict[str, Any]) -> Dict[str, Any]:
-    """Add risk assessment, explanation, remediation, and priority to a raw finding."""
-    assessed = assess_finding(finding)
-    return explain_finding(assessed)
+
+class DemoScanRequest(BaseModel):
+    project_id: Optional[str] = None
+
+
+class ScanUpdate(BaseModel):
+    """The fields of a saved scan that can be changed."""
+
+    target: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    project_id: Optional[str] = None
+
 
 def get_loopback_target(target: str) -> str:
     """Validate that the target is a loopback address (127.0.0.1 or ::1)."""
@@ -37,93 +47,103 @@ def get_loopback_target(target: str) -> str:
         )
     return validated_target
 
-def build_summary(findings: List[Dict[str, Any]]) -> Dict[str, Any]:
-    levels = [str(item.get("risk_level", "INFO")).upper() for item in findings]
-    return {
-        "total_findings": len(findings),
-        "high": sum(level in ("HIGH", "CRITICAL") for level in levels),
-        "medium": levels.count("MEDIUM"),
-        "low": levels.count("LOW"),
-        "info": sum(level in ("INFO", "INFORMATIONAL") for level in levels),
-    }
 
-@router.get("/", response_model=List[Dict[str, Any]])
-def list_scans(current_user: dict = Depends(get_current_user)):
-    scans = select_scans(token=current_user["token"])
-    if current_user.get("role") == "admin":
-        return scans
-    return [s for s in scans if s.get("owner_id") == current_user["id"]]
-
-@router.get("/{scan_id}", response_model=dict)
-def get_scan(scan_id: int, current_user: dict = Depends(get_current_user)):
-    scans = select_scans(token=current_user["token"])
-    scan = next((s for s in scans if s["id"] == scan_id), None)
-    if not scan:
-        raise HTTPException(status_code=404, detail="Scan not found")
+def _owned_scan(scan_id: str, current_user: dict) -> Dict[str, Any]:
+    """Return the scan when the caller is allowed to use it."""
+    scan = select_scan(scan_id, token=current_user["token"])
     if scan.get("owner_id") != current_user["id"] and current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Forbidden")
     return scan
 
-@router.post("/demo")
-def demo_scan(current_user: dict = Depends(get_current_user)):
-    raw_findings = [
-        {"port": 80, "service": "http", "encrypted": False},
-        {"port": 443, "service": "https", "encrypted": True},
-    ]
-    findings = [enrich_finding(f) for f in raw_findings]
-    payload = {
-        "target": "demo-target",
-        "findings": findings,
-        "summary": build_summary(findings),
-        "owner_id": current_user["id"],
-    }
-    return insert_scan(payload, token=current_user["token"])
-    raw_findings = [
-        {"port": 80, "service": "http", "encrypted": False},
-        {"port": 443, "service": "https", "encrypted": True},
-    ]
-    findings = [enrich_finding(f) for f in raw_findings]
-    payload = {
-        "target": "demo-target",
-        "findings": findings,
-        "summary": build_summary(findings),
-        "owner_id": current_user["id"],
-    }
-    return insert_scan(payload, token=current_user["token"])
 
-@router.post("/real", response_model=dict)
-def real_scan(request: RealScanRequest, current_user: dict = Depends(get_current_user)):
-    target = get_loopback_target(request.target)
+def _resolve_project(project_id: Optional[str], current_user: dict) -> Optional[str]:
+    """Check that the caller owns the project a scan is attached to."""
+    if project_id is None:
+        return None
     try:
-        raw_findings = run_nmap_scan(target)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    findings = [enrich_finding(f) for f in raw_findings]
-    payload = {
-        "target": target,
-        "findings": findings,
-        "summary": build_summary(findings),
-        "owner_id": current_user["id"],
-    }
-    return insert_scan(payload, token=current_user["token"])
+        project = select_project(project_id, token=current_user["token"])
+    except RuntimeError as exc:
+        raise HTTPException(status_code=404, detail="Project not found") from exc
+    if project.get("owner_id") != current_user["id"] and current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return str(project.get("id", project_id))
+
+
+# Answered with and without the trailing slash, so a client that does not
+# follow redirects never has to deal with a 307 for /scans.
+@router.get("", response_model=List[Dict[str, Any]], include_in_schema=False)
+@router.get("/", response_model=List[Dict[str, Any]])
+def list_scans(
+    project_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: dict = Depends(get_current_user),
+):
+    scans = select_scans(token=current_user["token"], project_id=project_id, limit=limit)
+    if current_user.get("role") == "admin":
+        return scans
+    return [scan for scan in scans if scan.get("owner_id") == current_user["id"]]
+
+
+@router.get("/{scan_id}", response_model=dict)
+def get_scan(scan_id: str, current_user: dict = Depends(get_current_user)):
+    return _owned_scan(scan_id, current_user)
+
+
+@router.post("/demo", status_code=status.HTTP_202_ACCEPTED, response_model=dict)
+def demo_scan(
+    background_tasks: BackgroundTasks,
+    payload: DemoScanRequest | None = Body(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    """Queue a demo assessment and return its job."""
+    project_id = _resolve_project(payload.project_id if payload else None, current_user)
+    return enqueue_scan(
+        "demo",
+        "demo-target",
+        project_id,
+        current_user["token"],
+        background_tasks,
+        current_user["id"],
+    )
+
+
+@router.post("/real", status_code=status.HTTP_202_ACCEPTED, response_model=dict)
+def real_scan(
+    request: RealScanRequest,
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+):
+    """Queue a scan of the local machine and return its job."""
+    target = get_loopback_target(request.target)
+    project_id = _resolve_project(request.project_id, current_user)
+    return enqueue_scan(
+        "real",
+        target,
+        project_id,
+        current_user["token"],
+        background_tasks,
+        current_user["id"],
+    )
+
 
 @router.patch("/{scan_id}", response_model=dict)
-def update_scan(scan_id: int, payload: Dict[str, Any], current_user: dict = Depends(get_current_user)):
-    scans = select_scans(token=current_user["token"])
-    scan = next((s for s in scans if s["id"] == scan_id), None)
-    if not scan:
-        raise HTTPException(status_code=404, detail="Scan not found")
-    if scan.get("owner_id") != current_user["id"] and current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Forbidden")
-    return supabase_update_scan(scan_id, payload, token=current_user["token"])
+def update_scan(
+    scan_id: str,
+    payload: ScanUpdate,
+    current_user: dict = Depends(get_current_user),
+):
+    _owned_scan(scan_id, current_user)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="No supported fields to update.")
+    if "project_id" in changes:
+        changes["project_id"] = _resolve_project(changes["project_id"], current_user)
+    return supabase_update_scan(scan_id, changes, token=current_user["token"])
+
 
 @router.delete("/{scan_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_scan(scan_id: int, current_user: dict = Depends(get_current_user)):
-    scans = select_scans(token=current_user["token"])
-    scan = next((s for s in scans if s["id"] == scan_id), None)
-    if not scan:
-        raise HTTPException(status_code=404, detail="Scan not found")
-    if scan.get("owner_id") != current_user["id"] and current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Forbidden")
-    supabase_delete_scan(scan_id, token=current_user["token"])
+def delete_scan(scan_id: str, current_user: dict = Depends(get_current_user)):
+    scan = _owned_scan(scan_id, current_user)
+    delete_jobs_for_scan(str(scan["id"]), token=current_user["token"])
+    supabase_delete_scan(str(scan["id"]), token=current_user["token"])
     return None

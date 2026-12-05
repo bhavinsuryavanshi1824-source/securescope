@@ -1,0 +1,44 @@
+# Secrets and local environment files
+.env
+.env.*
+
+# Version control
+.git
+.gitignore
+
+# Python environments and caches
+.venv
+venv
+env
+__pycache__
+**/__pycache__
+*.py[cod]
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Frontend and Node
+frontend
+node_modules
+
+# Tests, scripts, documentation and planning files
+tests
+scripts
+docs
+supabase
+scratch
+.gsd
+.github
+
+# Databases, logs and editor files
+*.db
+*.db.*
+**/*.db
+**/*.db.*
+*.sqlite
+*.sqlite3
+*.log
+.vscode
+.idea
+.DS_Store
