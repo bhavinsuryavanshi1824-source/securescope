@@ -392,6 +392,6 @@ This is why the deployment guide requires exactly one API process.
 | `frontend/src/` | React application |
 | `frontend/vercel.json`, `vite.config.ts` | Production rewrites and headers; development proxy |
 | `Dockerfile`, `.dockerignore` | Backend image |
-| `supabase/migrations/` | Alignment and row level security SQL |
-| `tests/` | pytest suite and `postgrest_double.py` |
+| `supabase/migrations/` | Baseline, alignment and row level security SQL |
+| `tests/` | pytest suites: `unit`, `api_authz`, `db_rls`, `hosted`; `postgrest_double.py` |
 | `scripts/supabase_e2e_test.py` | Two-user check against a live project |

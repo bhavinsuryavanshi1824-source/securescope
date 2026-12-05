@@ -27,6 +27,8 @@ Each entry has the same shape:
 - [14. python-jose with an explicit algorithm allow-list](#14-python-jose-with-an-explicit-algorithm-allow-list)
 - [15. Direct dependencies pinned, transitive dependencies not](#15-direct-dependencies-pinned-transitive-dependencies-not)
 - [16. Offline tests with a PostgREST stand-in](#16-offline-tests-with-a-postgrest-stand-in)
+- [17. A baseline migration that recreates the live schema](#17-a-baseline-migration-that-recreates-the-live-schema)
+- [18. Four test suites, by what they run against](#18-four-test-suites-by-what-they-run-against)
 
 ## 1. Supabase Auth instead of custom authentication
 
@@ -254,7 +256,7 @@ Each entry has the same shape:
 
 | Gives | Costs |
 | --- | --- |
-| The library is small and its behaviour is covered by 31 offline tests (`test_token_verification.py` and `test_jwt_verification.py`) | The pinned version has an unpatched Critical advisory about algorithm confusion when algorithms are not restricted |
+| The library is small and its behaviour is covered by 31 offline tests (`tests/unit/test_token_verification.py` and `tests/unit/test_jwt_verification.py`) | The pinned version has an unpatched Critical advisory about algorithm confusion when algorithms are not restricted |
 | The allow-list is derived from the key set, so a project that signs with ES256 accepts only ES256 | The mitigation depends on the project continuing to sign with an asymmetric key; an `oct` key in the set would allow HS256 |
 
 **Limits today.** The audit recommends planning a migration to a maintained library. The audience check also accepts the anon key, which no issued token uses.
@@ -285,7 +287,39 @@ Each entry has the same shape:
 | Gives | Costs |
 | --- | --- |
 | The suite runs without a Supabase project, a network or credentials | The stand-in models row level security; it does not prove that PostgreSQL enforces it |
-| Row level security can be switched off to test the API's own checks | The live isolation test is not runnable, and the end-to-end script needs two accounts |
+| Row level security can be switched off to test the API's own checks | The database is tested separately, on a real server (decision 18) |
 | Nmap and the AI provider are mocked, so tests are fast and deterministic | Real Nmap behaviour and real provider behaviour are not exercised |
 
-**Limits today.** There are no frontend tests, no coverage measurement and no continuous integration. The scripts that produced the recorded browser and scan checks are not in the repository.
+**Limits today.** There are no frontend tests, no coverage measurement and no continuous integration. The scripts that produced the recorded browser and scan checks are not in the repository. The default suites replace `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_JWKS` with test values, so no default test can reach a real project.
+
+## 17. A baseline migration that recreates the live schema
+
+**Evidence.** `supabase/migrations/20261201000000_securescope_baseline_schema.sql`; `tests/db_rls/test_migrations.py`; `docs/DATABASE.md`.
+
+**Recorded reason.** "Creates what the live project already has, so that a new Supabase project can be set up from this repository alone" (the migration's header). Before it, the two migration files assumed that `scans`, `jobs` and `projects` already existed, and the statements that created them were recorded only in `docs/RELEASE_READINESS.md`, Appendix A.
+
+**Trade-offs.**
+
+| Gives | Costs |
+| --- | --- |
+| An empty database gets the tables, indexes, policies and grants of the live schema from the repository alone | The column definitions are written twice: here and in the alignment migration |
+| Every statement is guarded, so the file changes nothing on a database that already has the schema | The file is not in the live project's migration history, so `supabase db push` there would run it (a no-op) |
+| The schema is pinned by a test against the tables in `docs/DATABASE.md` | The test runs on PostgreSQL with a stub for the `auth` helpers, not on Supabase |
+
+**Limits today.** Applied and checked on PostgreSQL 16.2 on 2026-12-05. It has not been applied to a Supabase project.
+
+## 18. Four test suites, by what they run against
+
+**Evidence.** `pytest.ini`; `tests/unit`, `tests/api_authz`, `tests/db_rls`, `tests/hosted`; `requirements-dev.txt`.
+
+**Recorded reason.** `tests/db_rls/conftest.py`: "Nothing is mocked: the policies are the ones the migrations created, and the checks are the ones the application sends." `tests/hosted/conftest.py`: "These run the real API against the real PostgREST and the real row level security policies, with two real users signed in through Supabase Auth."
+
+**Trade-offs.**
+
+| Gives | Costs |
+| --- | --- |
+| The policies are enforced on a real PostgreSQL server, with no Supabase project and no credentials | The database suite needs a server: `pgserver` downloads about 11 MB and starts one for the run |
+| The API's own checks are tested with two users on every data route | The API suite still runs against the stand-in, so it shows what the API does with the rows it is given, not what the database returns |
+| The hosted suite is optional and skips with the reason printed | It has not been run, so the Supabase side is unproven |
+
+**Limits today.** The `auth.uid()` and `auth.role()` the database suite uses are the test stub's, which read the claims the way Supabase's functions do. PostgREST itself is not exercised locally.

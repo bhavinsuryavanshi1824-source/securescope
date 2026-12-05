@@ -257,7 +257,9 @@ setup message instead of a login page.
    ```
 
    `requirements.txt` pins the direct dependencies to the versions this release
-   was tested with (Python 3.11.2). `fastapi`, `uvicorn` and `supabase` at those
+   was tested with (Python 3.11.2). `requirements-dev.txt` installs the same
+   packages plus the PostgreSQL driver and a temporary PostgreSQL server that
+   `tests/db_rls` uses; neither is needed to run the API. `fastapi`, `uvicorn` and `supabase` at those
    versions require Python 3.11 or newer, so 3.10 is no longer enough. Transitive
    dependencies are not pinned: a fresh install can resolve slightly different
    versions of them, so record the exact build command and, when a build has to
@@ -614,7 +616,7 @@ active count.
 - **Unused code and dependencies.** `frontend/src/Header.tsx`,
   `frontend/src/Sidebar.tsx` and `frontend/src/Pages.tsx` are not imported.
   `passlib[bcrypt]` and `supabase` in `requirements.txt` are not imported by the
-  backend, the script or the tests. `tests/test_jwt_verification.py` holds a
+  backend, the script or the tests. `tests/unit/test_jwt_verification.py` holds a
   truncated, unused RSA key string. Nothing was removed.
 - **Cosmetic gaps in the interface.** `row__error` and `row__progress` (Jobs
   page), `field--grow` and `toolbar__group--grow` (Projects page) are used

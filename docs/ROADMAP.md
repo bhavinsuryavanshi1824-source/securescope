@@ -38,14 +38,14 @@ These items exist but have not been confirmed against a live service. Each one i
 
 | Item | What is missing | How to verify |
 | --- | --- | --- |
-| Two-user isolation through the API | Isolation on the live database was checked with read-only SQL and simulated user claims on 2026-12-04. No request from one real account against another account's rows has been made through PostgREST or the API | Run `scripts/supabase_e2e_test.py` with two existing accounts |
-| Live row level security test | `tests/test_supabase_rls.py` is not runnable as written | Rewrite it against two pre-created accounts, then run it |
+| Two-user isolation through Supabase | The API's checks were run with two users on 2026-12-05 (`tests/api_authz`), and the policies on an isolated PostgreSQL server (`tests/db_rls`). No request from one real account against another account's rows has been made through Supabase Auth and PostgREST | Run `pytest -m hosted` against a disposable project, or `scripts/supabase_e2e_test.py` with two existing accounts |
+| Hosted row level security test | `tests/hosted` is written and skips with a clear reason, but it has not been run | Configure a disposable Supabase project with two users and run `pytest -m hosted` |
 | Leon with a live provider | No request has been sent to Groq or Ollama | Configure a provider, consent, and ask a question; check the evidence label and the data sent |
 | Sign-in against the live project | Real Supabase sign-in (email and Google) has not been run against the real project, and delivery of confirmation and password-reset emails is unproven (`docs/RELEASE_READINESS.md`, section 3) | Sign in on the production origin with email and with Google, reload, sign out; request a password reset and follow the emailed link |
 | The hosted API | It did not answer from the documentation environment on 2026-12-05, so its availability, its deployed commit, its environment variables and its installed package versions are unknown | Inspect the Render service; compare the image with the branch |
 | Transitive dependency versions | Three transitive packages have advisories in versions the image may contain (audit F-01) | Read the installed versions in the running image |
 | Frontend behaviour in a browser | There is no automated browser test; the recorded checks used scripts that are not in the repository | Add browser tests, or re-run the checks and commit the scripts |
-| Fresh database setup | The baseline SQL is documented but has not been executed on an empty project from this repository | Run Appendix A and the two migration files on a new project and compare the schema |
+| Fresh database setup on Supabase | The three files in `supabase/migrations` were applied to an isolated PostgreSQL 16.2 server on 2026-12-05 and produced the documented schema. They have not been applied to a Supabase project | Apply `supabase/migrations` to a new project and compare the schema with `docs/DATABASE.md` |
 | Apple sign-in | The code exists; the provider is disabled, the flow was not tested and the button is hidden | Enable the Apple provider in Supabase, set `APPLE_SIGN_IN_ENABLED` to `true` in `frontend/src/Login.tsx`, and test the flow |
 
 ## Planned
@@ -56,7 +56,6 @@ Nothing in this section is implemented.
 
 | Item | Why |
 | --- | --- |
-| Add the baseline migrations to `supabase/migrations/` | A new database cannot be built from the repository alone |
 | Make the default branch hold the current application | The public repository shows an older version on `main` |
 | Update `docs/DEPLOYMENT.md` and `docs/RELEASE_READINESS.md` | Both contain statements that were true before the first deployment |
 | Add the verification scripts, or remove their results from the documents | Recorded results cannot be reproduced from the repository |

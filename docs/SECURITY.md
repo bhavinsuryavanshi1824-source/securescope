@@ -1,6 +1,6 @@
 # Security
 
-This document describes the security controls that exist in the code on the branch `arena/e57bb86c-securescope` at commit `c748d79`, and the limits of what has been verified. It separates three things:
+This document describes the security controls that exist in the code on the branch `arena/phase2-engineering-quality`, and the limits of what has been verified. It separates three things:
 
 - **Implemented:** a control that is in the repository or in the live configuration.
 - **Not verified:** a control that exists but has not been exercised against a live service.
@@ -131,21 +131,25 @@ Status codes:
 - `404` when row level security hides the row.
 - `403` when the row is visible but the API's ownership check refuses it. With row level security enabled, another user's row is invisible, so a `403` appears only if a policy is missing or the caller holds the `admin` role.
 
-The `admin` role is inert. Routes treat `role == "admin"` as a bypass, but the role comes from the token's `role` claim, which Supabase sets to `authenticated` or `anon`. No ordinary token reaches that branch.
+The `admin` role is inert for ordinary tokens. Routes treat `role == "admin"` as a bypass, but the role comes from the token's `role` claim, which Supabase sets to `authenticated` or `anon`. No ordinary token reaches that branch. `admin_create_user` in `supabase_client.py` sets `app_metadata.role` on a user, which is a different claim; a user created that way is an ordinary user to every route.
 
 No route accepts a user id in a request body or query. Leon's chat and consent bodies reject unknown fields, so a client cannot name a user, a scan or a purpose.
+
+`tests/api_authz` checks these rules with two users, for every route that reads or writes data.
 
 ## Row level security
 
 Row level security is the first authorization layer and the API's checks are the second. The policies are listed in [DATABASE.md](DATABASE.md#row-level-security).
 
 - All three tables have row level security enabled.
-- Every policy that can be true restricts rows to `owner_id = auth.uid()`.
+- Every policy that can be true for a user token restricts rows to `owner_id = auth.uid()`.
 - The anonymous role holds table privileges but no policy that can be true for it.
 - The six `*_admin` policies test `auth.role() = 'admin'`, which no user token satisfies, so they never grant access.
 - There are no views, security-definer functions or triggers in `public` that could bypass a policy.
 
-**What has not been verified.** A request from one real account against another account's rows has not been run, through PostgREST or through the API. Isolation on the live database was checked with read-only SQL and simulated claims on 2026-12-04. The repository's automated test for this is not runnable as written; see [TESTING.md](TESTING.md).
+**What has been verified.** On 2026-12-05 the policies were applied from `supabase/migrations` to an isolated PostgreSQL 16.2 server and exercised with two users, a token without a subject, the anonymous role, an admin claim and `service_role`. The other user read no row, changed no row and could not create a row for the first user; the owner could read, change and delete their own rows; the anonymous role read nothing and wrote nothing. The tests are `tests/db_rls`; see [TESTING.md](TESTING.md).
+
+**What has not been verified.** A request from one real account against another account's rows has not been run through Supabase's own PostgREST and Auth. Isolation on the live database was checked with read-only SQL and simulated claims on 2026-12-04. `tests/hosted` runs the real chain and is skipped until a disposable project is configured.
 
 ## Service-role key
 
@@ -287,13 +291,13 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | F-13 | Low | Identifiers are not validated as UUIDs before they are used in PostgREST filters | Open |
 | F-14 | Low | Report generation is unbounded: a user can store a very large findings array and request it repeatedly | Open |
 | F-15 | Low | Table grants are broader than needed and there are no `CHECK` constraints | Open |
-| F-16 | Low | The live schema was changed outside the migration history, and the baseline migrations are not in the repository | Open |
+| F-16 | Low | The live schema was changed outside the migration history, and the baseline migrations are not in the repository | Addressed on this branch for new databases: `supabase/migrations/20261201000000_securescope_baseline_schema.sql` builds the schema on an empty database. The live project's history still lacks all three files |
 | F-17 | Low | The Google OAuth client secret is readable in plaintext through the Supabase management API. The value was not recorded | Open. Rotation is advised if the tool output was shared |
 | F-18 | Low | A Vercel environment variable named after the Supabase project reference has an unknown purpose. Its value was not decrypted | Open |
 | F-19 | Low | Unreachable code in `supabase_client.py` decodes tokens without verification. It cannot run as written | Open |
 | F-20 | Low | `pytest`, `passlib[bcrypt]` and `supabase` are installed in the production image and are not used by the application | Open |
 | F-21 | Low | Legacy SQLite modules with a default JWT secret remain in the repository. They are not imported and are excluded from the image | Open |
-| F-22 | Low | The live isolation test is not runnable as written and would create accounts on the target project | Open |
+| F-22 | Low | The live isolation test is not runnable as written and would create accounts on the target project | Addressed on this branch: the file is replaced by `tests/api_authz`, `tests/db_rls` and `tests/hosted`. The hosted suite creates no accounts, needs a disposable project, and has not been run |
 | F-23 to F-25 | Low | Leon: limited prompt-injection resistance, per-minute limits only, conversation kept after consent is withdrawn | Open |
 | F-26 | Low | No session inactivity or absolute lifetime | Open |
 | F-27 to F-35 | Informational | Inert admin role, no security notification emails, no auth audit log in PostgreSQL, a localhost wildcard in the redirect allow-list, `SUPABASE_JWKS` must stay unset, the anon key is accepted as an audience, public Vercel aliases, no API security headers, Leon state in memory only | Recorded |
@@ -303,9 +307,11 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | Control | How it was checked | Date | Status |
 | --- | --- | --- | --- |
 | Token verification | Offline tests with a test signing key; source review | 2026-12-04 | Implemented |
-| API ownership checks | Offline tests with the stand-in's row level security on and off | 2026-12-04 | Implemented |
+| API ownership checks | `tests/api_authz`: two users on every data route, with the stand-in's row level security on and off | 2026-12-05 | Implemented |
+| Authentication of every protected route | `tests/api_authz/test_authentication.py` | 2026-12-05 | Implemented |
 | Row level security policies | Read from the live database | 2026-12-05 | Present |
-| Two-user isolation through the API and PostgREST | Not run | — | Not verified |
+| The policies enforced | `tests/db_rls` on an isolated PostgreSQL 16.2 server | 2026-12-05 | Enforced for two users, the anonymous role, an admin claim and `service_role` |
+| Two-user isolation through Supabase Auth, PostgREST and the API | Not run | — | Not verified; `tests/hosted` is skipped without a disposable project |
 | Scanner restrictions | Source review; one real scan of loopback with a local authentication stand-in | 2026-12-04 | Implemented; not run against the hosted API |
 | Report safety | Offline tests | 2026-12-04 | Implemented |
 | Leon consent gates, context bounds, screens | Offline tests with a mocked provider | 2026-12-04 | Implemented; not exercised with a live provider |
@@ -315,7 +321,7 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | Dependency versions in the running image | No access | — | Not verified |
 | Sign-in, Google sign-in and email delivery against the live project | Not run | — | Not verified |
 
-No test suite was run while this documentation was written. The audit's results are from 2026-12-04 and 2026-12-05.
+The audit's results are from 2026-12-04 and 2026-12-05. The backend suite was run on 2026-12-05; see [TESTING.md](TESTING.md).
 
 ## Recommendations
 
@@ -325,7 +331,7 @@ None of the following is implemented. They are the audit's proposals, grouped by
 | --- | --- |
 | Verify now | Inspect the running image's dependency versions; confirm the backend's deployed commit and environment; rotate the Google client secret if the audit output was shared; identify the Vercel variable named after the project reference |
 | High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; Dependabot, secret scanning and push protection; plan the `python-jose` migration |
-| Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; remove dead code and unused dependencies; add the baseline migrations; rewrite the live isolation test against two pre-created accounts; add MFA |
+| Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; remove dead code and unused dependencies; add MFA |
 | Governance | Make the deployed branch the default branch, sign commits, record the deployed commit for both frontend and backend, pin the base image digest |
 
 ## Reporting a vulnerability

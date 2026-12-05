@@ -75,7 +75,7 @@ The browser talks to one origin. Vercel serves the static build and forwards `/a
 | Reports | Python `csv` module, ReportLab | Formula-prefix neutralisation in CSV; markup escaping in PDF. |
 | AI provider | Any OpenAI-compatible `/chat/completions` endpoint | Groq (hosted) or Ollama (local). |
 | Hosting | Vercel (frontend), Render (backend, Docker) | Configured in `frontend/vercel.json` and `Dockerfile`. |
-| Tests | pytest, FastAPI `TestClient` | Offline suite; no frontend test runner. |
+| Tests | pytest, FastAPI `TestClient`, PostgreSQL | Unit, API authorization and database suites; no frontend test runner. |
 
 ## Authentication and authorization
 
@@ -187,8 +187,10 @@ securescope/
 │   ├── risk_engine/              scoring rules, explanations, remediation
 │   └── reports/                  CSV and PDF generators
 ├── frontend/                     React application (Vite), Vercel config
-├── supabase/migrations/          two alignment and RLS migrations
-├── tests/                        pytest suite and the PostgREST test double
+├── supabase/migrations/          baseline, alignment and RLS migrations
+├── tests/                        pytest suites: unit, api_authz, db_rls, hosted
+├── pytest.ini                    test paths and markers
+├── requirements-dev.txt          test-only Python dependencies
 ├── scripts/                      live end-to-end script and tooling scripts
 ├── docs/                         documentation (see docs/README.md)
 ├── Dockerfile                    backend image for Render
@@ -197,7 +199,7 @@ securescope/
 └── SECURESCOPE_SECURITY_AUDIT.md security audit of 2026-12-05
 ```
 
-Two parts of the tree are not part of the running application and are kept for now: the SQLite modules `backend/app/config.py`, `database.py` and `database_extended.py` (with `tests/test_database.py`), and the agent-workflow directories `.agent/`, `.agents/`, `.gsd/`, `.gemini/`, `adapters/` with the root files `GSD-STYLE.md`, `PROJECT_RULES.md` and `model_capabilities.yaml`.
+Two parts of the tree are not part of the running application and are kept for now: the SQLite modules `backend/app/config.py`, `database.py` and `database_extended.py` (with `tests/unit/test_database.py`), and the agent-workflow directories `.agent/`, `.agents/`, `.gsd/`, `.gemini/`, `adapters/` with the root files `GSD-STYLE.md`, `PROJECT_RULES.md` and `model_capabilities.yaml`.
 
 ## Local development
 
@@ -288,6 +290,7 @@ Only the publishable anon key belongs in the frontend. The service-role key and 
 
 ```bash
 # Backend, from the repository root
+.venv/bin/python -m pip install -r requirements-dev.txt   # requirements.txt plus the database tests' driver and server
 .venv/bin/python -m pytest -q
 
 # Frontend, from the frontend directory
@@ -296,15 +299,24 @@ npm run build
 npm run check:app-info
 ```
 
-The backend suite runs offline: an in-memory stand-in answers the Supabase REST API, tokens are signed with a test key, Nmap is mocked and the AI provider uses a mocked transport. It covers token verification, the data client, projects, scans, findings, jobs, scan limits, reports and Leon.
+The backend tests are in four suites:
+
+| Suite | What it runs against | What it covers |
+| --- | --- | --- |
+| `tests/unit` | An in-memory stand-in for the Supabase REST API, a test signing key, a mocked Nmap and a mocked AI provider | Token verification, the data client, projects, scans, findings, jobs, scan limits, reports and Leon |
+| `tests/api_authz` | The same stand-in, with two signed-in users | Which user may reach which project, scan, finding, report and job through the API; requests without a valid token |
+| `tests/db_rls` | A real PostgreSQL server, with `supabase/migrations` applied | The schema the migrations build, and the row level security policies with two users, the anonymous role and an admin claim |
+| `tests/hosted` | A disposable Supabase project, when one is configured | The same two-user flows through Supabase Auth, PostgREST and the real policies |
+
+The database suite needs `requirements-dev.txt`; it starts its own temporary PostgreSQL server unless `SECURESCOPE_TEST_DATABASE_URL` points at one. The hosted suite is skipped unless its variables are set. No default test can reach a real Supabase project.
 
 Three things are not covered:
 
 - **No frontend tests.** There is no test runner or test file in `frontend/`.
-- **No working live isolation test.** `tests/test_supabase_rls.py` calls the live project and is not runnable as written. The end-to-end script `scripts/supabase_e2e_test.py` does test two users against a live project, and needs two existing accounts.
+- **No run against Supabase itself.** The hosted suite has not been run, because no disposable project was configured. The end-to-end script `scripts/supabase_e2e_test.py` also tests two users against a live project, and needs two existing accounts.
 - **No coverage measurement and no continuous integration.**
 
-The test suite was not run while this documentation was written. The last recorded results and their date are in [docs/TESTING.md](docs/TESTING.md).
+The last recorded results and their date are in [docs/TESTING.md](docs/TESTING.md).
 
 ## Deployment overview
 

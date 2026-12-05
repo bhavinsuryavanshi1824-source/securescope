@@ -17,6 +17,7 @@ SecureScope AI stores its data in a Supabase PostgreSQL 17 database. This docume
 - [Setting up a new database](#setting-up-a-new-database)
 - [Migration history of the live project](#migration-history-of-the-live-project)
 - [Schema limitations](#schema-limitations)
+- [Cross-owner references are possible](#cross-owner-references-are-possible)
 - [How this document was verified](#how-this-document-was-verified)
 
 ## Overview
@@ -141,7 +142,7 @@ There are no `CHECK` constraints and no `UNIQUE` constraints other than the prim
 - **Project link.** `scans.project_id` and `jobs.project_id` are optional. Deleting a project sets the column to null in its scans and jobs; the rows are kept.
 - **Job to scan.** `jobs.scan_id` is set when a job completes. It is nullable so that a job can exist before its scan, and it becomes null if the scan is deleted.
 - **Deleting a scan.** The API first deletes the jobs that reference the scan, then the scan itself.
-- **No cross-owner enforcement in the database.** Nothing prevents a row from referencing a project that belongs to another user. The API prevents it by resolving the project through an ownership check before the reference is stored.
+- **No cross-owner enforcement in the database.** Nothing prevents a row from referencing a project that belongs to another user. The API prevents it by resolving the project through an ownership check before the reference is stored. See [Cross-owner references are possible](#cross-owner-references-are-possible).
 
 ## Row level security
 
@@ -183,13 +184,24 @@ All 18 policies are `PERMISSIVE`. For a given command a row is allowed when at l
 
 ### What these policies mean
 
-- **A signed-in user** sees, inserts, updates and deletes only rows whose `owner_id` equals the `sub` claim of their token. An insert or update that would set another owner is rejected by the `WITH CHECK` clause.
+The following was checked on an isolated PostgreSQL 16.2 server on 2026-12-05, with the migrations applied and the claims set the way PostgREST sets them. The tests are in `tests/db_rls/test_rls_policies.py`.
+
+- **A signed-in user** sees, inserts, updates and deletes only rows whose `owner_id` equals the `sub` claim of their token. An insert or update that would set another owner is rejected by the `WITH CHECK` clause. A user cannot give their own row to somebody else.
+- **Another signed-in user** reads no row of the first user. An update or a delete matches nothing, and an insert for the other owner is rejected.
+- **A token without a subject** reads nothing.
 - **The anonymous role** has table privileges but no policy that can be true: `auth.uid()` is null, so `owner_id = auth.uid()` is never true, and `auth.role()` is `anon`. It reads no rows and cannot insert.
-- **The six `*_admin` policies never grant access.** `auth.role()` returns the JWT's `role` claim, which Supabase sets to `authenticated` or `anon` for requests made with a user token. No ordinary token carries `admin`, so the condition is false. The API's own `admin` branch is unreachable for the same reason: it reads the same claim.
+- **`service_role` and the table owner** bypass the policies, because row level security is not forced. The application uses neither for user data.
+- **An `admin` role claim reaches every project, and no scan or job of another user.** With the claim `role: admin`, the six `*_admin` policies allow a request to select, insert, update and delete every project. There is no admin `SELECT` policy on `scans` or `jobs`, so another user's scan or job is not visible, and the admin update and delete policies on `scans` match nothing. An admin claim cannot create a scan for another owner either, because `scans_owner_insert` is an owner policy.
+
+### Why the admin policies grant nothing to an ordinary request
+
+`auth.role()` returns the JWT's `role` claim, which Supabase sets to `authenticated` or `anon` for requests made with a user token. No ordinary token carries `admin`, so the condition is false. The API's own `admin` branch reads the same claim and is unreachable for the same reason.
+
+A token that does carry `role: admin` cannot reach these policies through Supabase either, as far as this document can tell: PostgREST switches to the database role named in the `role` claim, and a Supabase project has no `admin` database role. That was not observed on a live project. The tests set the database role to `authenticated` and the claim to `admin` to show what the policies permit if such a claim ever reaches the database.
 
 ### What row level security does not prove
 
-The policies were read from the live database, and isolation was checked there with read-only SQL and simulated claims on 2026-12-04. A request from one real account against another account's rows, through PostgREST and through the API, has not been run. The repository's test for that case is not runnable as written; see [TESTING.md](TESTING.md).
+The policies were read from the live database, and isolation was checked there with read-only SQL and simulated claims on 2026-12-04. On 2026-12-05 the same policies were applied from this repository to an isolated PostgreSQL server and exercised with two users, an anonymous request, an admin claim and `service_role`. What has not been run is a request from one real account against another account's rows through Supabase's own PostgREST and Auth. `tests/hosted` does that and is skipped until a disposable project is configured; see [TESTING.md](TESTING.md).
 
 ## Indexes
 
@@ -333,7 +345,7 @@ It never drops, replaces or alters an existing policy. On the live database it c
 
 **The repository builds a new database on its own.** Apply the three files in `supabase/migrations/` in filename order, with `supabase db push` or by running each file in the SQL Editor.
 
-On 2026-12-05 this was done on an isolated PostgreSQL 16.2 server with nothing but the Supabase parts the migrations depend on (the three API roles, `auth.users`, `auth.uid()`, `auth.role()` and the default privileges of `public`). The result was compared with the live schema read on the same day, and matched: the same columns, types, nullability, defaults, keys, indexes, row level security flags, policy definitions and table privileges. Applying the files a second time changed nothing, and a database built from the older baseline statements ended up with the same schema.
+On 2026-12-05 this was done on an isolated PostgreSQL 16.2 server with nothing but the Supabase parts the migrations depend on (the three API roles, `auth.users`, `auth.uid()`, `auth.role()` and the default privileges of `public`). The result was compared with the live schema read on the same day, and matched: the same columns, types, nullability, defaults, keys, indexes, row level security flags, policy definitions and table privileges. The same suite also confirms that applying the files a second time changes nothing, and that a database built from the older baseline statements ends up with the same schema. The tests are in `tests/db_rls/test_migrations.py`; see [TESTING.md](TESTING.md).
 
 Two details follow from the original statements and are expected:
 
@@ -357,7 +369,7 @@ The live project's migration history holds six rows:
 
 The three files in `supabase/migrations/` are not in the history, although their changes are present in the database. Consequences:
 
-- `supabase db push` against the live project would try to apply all three. Every statement in them is guarded and nothing is dropped, so re-applying is harmless, but it should not be the normal path. The baseline file was written so that it changes nothing on the live database.
+- `supabase db push` against the live project would try to apply all three. Every statement in them is guarded and nothing is dropped, so re-applying is harmless, but it should not be the normal path. The baseline file was written so that it changes nothing on the live database, and `tests/db_rls/test_migrations.py` confirms that on a copy of the live schema.
 - A new project, which has none of the six rows, gets the whole schema from the three files.
 
 ## Schema limitations
@@ -374,6 +386,20 @@ The three files in `supabase/migrations/` are not in the history, although their
 | Findings size is unbounded | Nothing limits the number or size of findings in a scan, which affects report generation time and memory. |
 | No audit trail | Rows are updated and deleted in place; there is no history of changes. |
 
+## Cross-owner references are possible
+
+`scans.project_id` and `jobs.project_id` are foreign keys to `projects(id)`. A foreign key checks that the project exists; it does not check who owns it, and no policy or trigger compares the two `owner_id` values. A signed-in user who sends a direct PostgREST request can therefore store a scan or a job that references another user's project id.
+
+What this does and does not allow:
+
+- **The row is still private.** The scan or job belongs to the user who created it, and the other user cannot read, change or delete it.
+- **The project is not changed.** The reference is one-way; nothing is written to the other user's project.
+- **Deleting the project** sets the reference to null, as for any project.
+
+The API prevents the reference. Before a scan is queued or a scan is moved, `routers/scans.py` resolves the project with the caller's token and requires `owner_id` to equal the caller's subject, answering `404` when row level security hides the project and `403` when it does not. `tests/api_authz` covers both answers.
+
+`tests/db_rls/test_rls_policies.py::test_a_scan_cannot_reference_another_users_project` is marked `xfail` for this limitation: it expects the insert to be refused, and will fail, and so be reported as an unexpected pass, once the database enforces it. Closing the gap needs a trigger or a policy that can see the project's owner; that is a schema change for the live project and has not been made.
+
 ## How this document was verified
 
 | Fact | Method | Date |
@@ -388,6 +414,7 @@ The three files in `supabase/migrations/` are not in the history, although their
 | Triggers | Read-only query of `information_schema.triggers`; none exist | 2026-12-05 |
 | Migration history | Supabase migration list | 2026-12-05 |
 | Application queries | Source review of `backend/app/supabase_client.py` and the routers | 2026-12-05 |
-| The three migrations on an empty database | Applied to an isolated PostgreSQL 16.2 server and compared with the tables above | 2026-12-05 |
+| The three migrations on an empty database | Applied to an isolated PostgreSQL 16.2 server and compared with the tables above; kept by `tests/db_rls/test_migrations.py` | 2026-12-05 |
+| The policies with two users, an anonymous request, an admin claim and `service_role` | `tests/db_rls/test_rls_policies.py` on PostgreSQL 16.2 | 2026-12-05 |
 
 Not verified: a request from one real account against another account's rows through Supabase's own PostgREST and Auth, and the execution of the three migrations on a Supabase project.
