@@ -44,7 +44,6 @@ scratch
 .DS_Store
 
 # Backend modules the running application does not import
-backend/app/conftest.py
 backend/app/config.py
 backend/app/database.py
 backend/app/database_extended.py

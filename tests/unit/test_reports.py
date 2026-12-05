@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import _safe_filename_part, app
 from backend.app.supabase_client import SupabaseError
 from backend.reports.report_generator import generate_csv_report, neutralise_formula
-from tests.test_jwt_verification import create_token
+from tests.support import create_token
 
 client = TestClient(app)
 

@@ -29,7 +29,7 @@ from backend.app.leon.providers import (
     groq_extra_body,
 )
 from backend.app.main import app
-from tests.test_jwt_verification import create_token
+from tests.support import create_token
 
 client = TestClient(app)
 

@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from tests.test_jwt_verification import create_token
+from tests.support import create_token
 
 client = TestClient(app)
 

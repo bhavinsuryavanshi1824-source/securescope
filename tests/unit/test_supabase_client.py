@@ -26,7 +26,7 @@ from backend.app.supabase_client import (
     update_project,
     update_scan,
 )
-from tests.test_jwt_verification import create_token
+from tests.support import create_token
 
 client = TestClient(app)
 

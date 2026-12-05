@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.supabase_client import SupabaseError
-from tests.test_jwt_verification import create_token
+from tests.support import create_token
 
 client = TestClient(app)
 
