@@ -286,7 +286,7 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | F-03 to F-06 | Medium | Weak password policy, no CAPTCHA, no MFA, no re-authentication for a password change | Open |
 | F-07 | Medium | No Content-Security-Policy while session tokens are in `localStorage` | Open |
 | F-08 | Medium | Rate limiting covers scan creation and Leon chat only, and is per process | Open |
-| F-09 | Medium | No dependency scanning, secret scanning or push protection on the repository | Open |
+| F-09 | Medium | No dependency scanning, secret scanning or push protection on the repository | Partly addressed on this branch: `.github/dependabot.yml` asks Dependabot for weekly updates of the Python requirements, `frontend/package-lock.json` and the workflow's actions; Dependabot reads it from the default branch. Secret scanning and push protection are repository settings and are not changed |
 | F-10 | Low | The deployed frontend commit is unsigned and is not on the default branch | Open |
 | F-11 | Low | API documentation is public | Open |
 | F-12 | Low | Scan, finding and job routes relay database error messages | Open |
@@ -334,7 +334,7 @@ None of the following is implemented. They are the audit's proposals, grouped by
 | Priority | Recommendation |
 | --- | --- |
 | Verify now | Inspect the running image's dependency versions; confirm the backend's deployed commit and environment; rotate the Google client secret if the audit output was shared; identify the Vercel variable named after the project reference |
-| High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; Dependabot, secret scanning and push protection |
+| High value, small changes | Stronger password policy, leaked-password check, CAPTCHA, re-authentication for password changes, security notification emails, session timeouts; a Content-Security-Policy, HSTS and Permissions-Policy; disable public API documentation in production; rate limits for all authenticated routes; secret scanning and push protection |
 | Code and schema hardening | Validate identifiers as UUIDs; route every endpoint through the error sanitiser; cap findings size and add `CHECK` constraints; revoke the `anon` grants; enforce same-owner references; add MFA |
 | Governance | Make the deployed branch the default branch, sign commits, record the deployed commit for both frontend and backend, pin the base image digest |
 

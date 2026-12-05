@@ -31,6 +31,8 @@ The status words match [docs/README.md](README.md#how-to-read-the-status-words):
 | Settings: account details, password and session controls, privacy with the Leon data-sharing switches, application information | `SettingsPage.tsx` | Source review |
 | Backend availability indicator | `lib/backendHealth.ts`, `components/BackendStatus.tsx` | Source review |
 | Deployment configuration for Vercel and Render | `frontend/vercel.json`, `Dockerfile` | The frontend was reachable on 2026-12-05; the API was not |
+| Continuous integration: backend tests, frontend lint, type-check and build | `.github/workflows/ci.yml` | The workflow's run on the pull request into `main`, 2026-12-05 |
+| Weekly dependency update proposals for Python, npm and GitHub Actions | `.github/dependabot.yml` | Configuration review; Dependabot reads it from the default branch |
 
 ## Needs verification
 
@@ -61,17 +63,15 @@ Nothing in this section is implemented.
 | Add the verification scripts, or remove their results from the documents | Recorded results cannot be reproduced from the repository |
 | Add a licence | The repository has none, so all rights are reserved by default |
 | Add screenshots | The README describes images that do not exist yet |
-| Align version identifiers | `VERSION`, the FastAPI metadata and `frontend/package.json` disagree |
 
 ### Testing and delivery
 
 | Item | Why |
 | --- | --- |
-| Continuous integration for backend tests and frontend lint, type-check and build | No check runs on push |
 | Frontend unit tests | The API client, the derived dashboard figures and the consent switches have no tests |
 | Browser tests for sign-in, a scan and a report download | The main user journey has no automated check |
 | Coverage measurement | No coverage figure exists, and none should be quoted until it does |
-| Dependency and secret scanning | The audit found none enabled |
+| Secret scanning and push protection | The audit found neither enabled; they are repository settings |
 
 ### Security
 

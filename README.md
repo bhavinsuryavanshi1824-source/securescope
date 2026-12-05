@@ -4,7 +4,7 @@ SecureScope AI is an educational network assessment dashboard. It discovers open
 
 The application is a React and TypeScript single-page app, a FastAPI backend and a Supabase project (Auth plus PostgreSQL with row level security). It is built for learning and for authorised assessment of the machine it runs on. It is **not** a vulnerability scanner: it does not match CVEs, test for exploits or verify TLS configuration.
 
-> **Project status (2026-12-05).** Release candidate `1.6.0`. The application described here is on the branch `arena/e57bb86c-securescope`. The default branch `main` still holds the first commit and does not contain this version. The backend has no frontend tests and no continuous integration; see [Known limitations](#known-limitations) and [docs/TESTING.md](docs/TESTING.md).
+> **Project status (2026-12-05).** Release candidate `1.6.0`. The application described here is on the branch `arena/e57bb86c-securescope`. The default branch `main` still holds the first commit and does not contain this version. The frontend has no tests, and the backend tests and the frontend checks run in GitHub Actions on pull requests into `main`; see [Known limitations](#known-limitations) and [docs/TESTING.md](docs/TESTING.md).
 
 ## Contents
 
@@ -295,6 +295,7 @@ Only the publishable anon key belongs in the frontend. `LEON_API_KEY` is server-
 
 # Frontend, from the frontend directory
 npm run lint
+npm run typecheck
 npm run build
 npm run check:app-info
 ```
@@ -310,11 +311,13 @@ The backend tests are in four suites:
 
 The database suite needs `requirements-dev.txt`; it starts its own temporary PostgreSQL server unless `SECURESCOPE_TEST_DATABASE_URL` points at one. The hosted suite is skipped unless its variables are set. No default test can reach a real Supabase project.
 
+The same commands run in GitHub Actions (`.github/workflows/ci.yml`) on every pull request into `main` and every push to `main`.
+
 Three things are not covered:
 
 - **No frontend tests.** There is no test runner or test file in `frontend/`.
 - **No run against Supabase itself.** The hosted suite has not been run, because no disposable project was configured. The end-to-end script `scripts/supabase_e2e_test.py` also tests two users against a live project, and needs two existing accounts.
-- **No coverage measurement and no continuous integration.**
+- **No coverage measurement.**
 
 The last recorded results and their date are in [docs/TESTING.md](docs/TESTING.md).
 
@@ -338,12 +341,11 @@ A hosted instance is configured at `https://securescope-delta.vercel.app` (front
 - **In-process state.** Jobs, scan limits, Leon conversations and Leon consent live in the API process. A restart loses running jobs and Leon state, and several instances would each count their own limits.
 - **Leon is optional and unverified live.** It needs a configured provider and the user's consent. No request has been sent to Groq or Ollama from this project.
 - **Row level security is tested on PostgreSQL, not on Supabase.** The policies are applied from `supabase/migrations` to an isolated PostgreSQL 16.2 server and exercised with two users by `tests/db_rls`. A request from one real account against another account's rows, through Supabase Auth and PostgREST, has not been run.
-- **No frontend tests, no coverage data, no continuous integration.**
+- **No frontend tests and no coverage data.** Lint, type-check and build run in GitHub Actions; they are not tests.
 - **Rate limiting covers scan creation and Leon chat only.** Reads, report downloads and project writes are not limited by the API.
 - **No Content-Security-Policy.** Session tokens are kept in `localStorage`.
 - **Public API documentation.** `/docs`, `/redoc` and `/openapi.json` are served without authentication.
 - **Unpinned transitive Python dependencies.** Direct dependencies are pinned in `requirements.txt`; the rest are resolved at install time.
-- **Version identifiers differ.** The `VERSION` file and the frontend show `1.6.0`, the FastAPI metadata says `1.0.0`, and `frontend/package.json` says `0.0.0`.
 - **Workspace pages are not addressable.** Navigation is React state, so there are no deep links to a page and the browser's Back button does not move between pages.
 
 ## Future improvements
@@ -353,9 +355,8 @@ Nothing here is scheduled. The full list, with the reason for each item, is in [
 - **A durable job queue with a worker process.** Jobs and limits are kept in the API process, so the backend must run as one process and loses running jobs on restart.
 - **A shared store for rate limits and Leon state**, so that more than one API instance counts the same numbers.
 - **URL-based routing for the workspace pages**, so a page can be linked and the Back button moves between pages.
-- **The baseline database migrations in the repository**, so a new Supabase project can be built from the code alone.
-- **Frontend tests and continuous integration** for the backend tests, lint, type-check and build.
-- **The security fixes listed in the audit** (dependency locking, a maintained JWT library, a Content-Security-Policy, rate limits on every route).
+- **Frontend tests.** The continuous integration workflow runs lint, type-check and build, which do not test behaviour.
+- **The security fixes listed in the audit** (dependency locking, a Content-Security-Policy, rate limits on every route).
 
 ## Documentation
 

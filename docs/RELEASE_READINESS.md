@@ -6,7 +6,7 @@
 
 This file records status, decisions and gaps. The step-by-step instructions for each platform stay in `docs/DEPLOYMENT.md` and are not repeated here. Nothing was staged, committed, pushed, tagged or deployed, and nothing in Supabase, Vercel or Render was changed; the only database access in this phase was read-only.
 
-**Update, 2026-12-05.** The test files named in this record have moved: every `tests/test_*.py` named below is now under `tests/unit/`, except `tests/test_supabase_rls.py`, which has been removed and replaced by the suites described in `docs/TESTING.md`. The results in section 1 are the ones recorded on 2026-12-04 and are not restated.
+**Update, 2026-12-05.** The test files named in this record have moved: every `tests/test_*.py` named below is now under `tests/unit/`, except `tests/test_supabase_rls.py`, which has been removed and replaced by the suites described in `docs/TESTING.md`. The API metadata and `frontend/package.json` now hold the `VERSION` value `1.6.0` (section 12), and `.github/workflows/ci.yml` and `.github/dependabot.yml` have been added. The results in section 1 are the ones recorded on 2026-12-04 and are not restated.
 
 ## Release checkpoint and production readiness
 

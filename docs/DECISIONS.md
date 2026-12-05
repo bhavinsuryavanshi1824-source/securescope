@@ -77,7 +77,7 @@ Each entry has the same shape:
 | Dependencies such as `get_current_user` are declared per route, which makes the authentication requirement visible in the route signature | Framework defaults expose `/docs`, `/redoc` and `/openapi.json` publicly unless they are disabled |
 | Background tasks run after the response without a separate worker | Those tasks run in the request's process, which is the basis of decision 6 |
 
-**Limits today.** The OpenAPI metadata says version `1.0.0` while the `VERSION` file says `1.6.0`. The documentation routes are public.
+**Limits today.** The OpenAPI metadata carries the `VERSION` value, `1.6.0`; `tests/unit/test_main.py` fails if the two differ. The documentation routes are public.
 
 ## 4. Nmap for port discovery, restricted to loopback
 
@@ -293,7 +293,7 @@ Each entry has the same shape:
 | Row level security can be switched off to test the API's own checks | The database is tested separately, on a real server (decision 18) |
 | Nmap and the AI provider are mocked, so tests are fast and deterministic | Real Nmap behaviour and real provider behaviour are not exercised |
 
-**Limits today.** There are no frontend tests, no coverage measurement and no continuous integration. The scripts that produced the recorded browser and scan checks are not in the repository. The default suites replace `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_JWKS` with test values, so no default test can reach a real project.
+**Limits today.** There are no frontend tests and no coverage measurement; the backend tests and the frontend lint, type-check and build run in GitHub Actions (`.github/workflows/ci.yml`). The scripts that produced the recorded browser and scan checks are not in the repository. The default suites replace `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_JWKS` with test values, so no default test can reach a real project.
 
 ## 17. A baseline migration that recreates the live schema
 

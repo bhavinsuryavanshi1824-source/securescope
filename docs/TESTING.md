@@ -10,6 +10,7 @@ This document describes the tests that exist, how to run them, what was recorded
 - [Database and row level security tests](#database-and-row-level-security-tests)
 - [Hosted Supabase tests](#hosted-supabase-tests)
 - [Frontend checks](#frontend-checks)
+- [Continuous integration](#continuous-integration)
 - [End-to-end script](#end-to-end-script)
 - [Recorded results](#recorded-results)
 - [Known gaps](#known-gaps)
@@ -22,7 +23,7 @@ This document describes the tests that exist, how to run them, what was recorded
 
 | Suite | Directory | Marker | Needs | Collected cases |
 | --- | --- | --- | --- | --- |
-| Unit | `tests/unit` | `unit` | `requirements-dev.txt` | 473 |
+| Unit | `tests/unit` | `unit` | `requirements-dev.txt` | 474 |
 | API authorization | `tests/api_authz` | `api_authz` | `requirements-dev.txt` | 87 |
 | Database and row level security | `tests/db_rls` | `db_rls` | `requirements-dev.txt`, and a PostgreSQL server | 25 |
 | Hosted Supabase, optional | `tests/hosted` | `hosted` | A disposable Supabase project and two users | 10 |
@@ -119,7 +120,7 @@ On Windows use `.venv\Scripts\python.exe`.
 
 Notes:
 
-- **Run from the repository root.** `pytest.ini` sets `testpaths = tests` and `pythonpath = .`, so `pytest` and `python -m pytest` collect the same 595 cases and nothing outside `tests/` is collected.
+- **Run from the repository root.** `pytest.ini` sets `testpaths = tests` and `pythonpath = .`, so `pytest` and `python -m pytest` collect the same 596 cases and nothing outside `tests/` is collected.
 - **`pytest` is pinned in `requirements-dev.txt`**, with the PostgreSQL driver and server the database tests need. `requirements.txt` holds only what the API runs with.
 - **The default suites never contact a Supabase project.** `tests/conftest.py` replaces `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_JWKS` with test values, whatever the shell exports or `.env` holds. Only `tests/hosted` uses a real project, and only when its own variables are set.
 - **The database tests skip when their requirements are missing**: without `psycopg`, or without a PostgreSQL server, the affected tests are skipped and say why (`pytest -rs`).
@@ -189,11 +190,25 @@ There is no frontend test runner and no test file. The available checks are lint
 cd frontend
 npm ci
 npm run lint            # ESLint over the project
-npm run build           # tsc -b, then the Vite production build
-npm run check:app-info  # appInfo.ts matches VERSION and the Git remote
+npm run typecheck       # tsc -b
+npm run build           # tsc -b again, then the Vite production build
+npm run check:app-info  # appInfo.ts and package.json match VERSION and the Git remote
 ```
 
-`package.json` requires Node 22.13 or 24. `npm run build` fails on a TypeScript error, so it is also the type check.
+`package.json` requires Node 22.13 or 24. `npm run typecheck` fails on a TypeScript error, and so does `npm run build`, which runs the same compiler first.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs the backend tests and the frontend checks on GitHub-hosted Ubuntu runners. It runs on every pull request into `main`, on every push to `main`, and on demand from the Actions tab.
+
+| Job | Steps |
+| --- | --- |
+| Backend tests | Python 3.11; `pip install -r requirements-dev.txt`; `python -m pytest -q -rsxX` |
+| Frontend checks | Node 22; `npm ci`; `npm run lint`; `npm run typecheck`; `npm run build`; `npm run check:app-info` |
+
+`requirements-dev.txt` brings `pgserver`, so the database suite runs in the backend job against its own temporary PostgreSQL server. The hosted suite is skipped, as it is locally. The workflow's token has read access to the repository only, and it uses no secret.
+
+`.github/dependabot.yml` asks Dependabot to propose weekly updates for the Python requirements, `frontend/package-lock.json` and the workflow's actions. Dependabot reads the configuration from the default branch, so it takes effect once it is merged into `main`.
 
 ## End-to-end script
 
@@ -238,15 +253,16 @@ Recorded on the branch `arena/e57bb86c-securescope` with Python 3.11.2, Node 22.
 | Check | Command | Result |
 | --- | --- | --- |
 | Backend tests before the change | `.venv/bin/python -m pytest -q -rsxX` | 455 passed, 1 skipped, 1 xfailed, 1 warning in 3.59 s |
-| Backend tests, default run | `.venv/bin/python -m pytest -q -rsxX` | 584 passed, 10 skipped, 1 xfailed, 1 warning (about 9 s) |
-| Backend tests with a real-looking environment exported | `SUPABASE_URL=… SUPABASE_ANON_KEY=… SUPABASE_JWKS=… pytest -q` | 584 passed, 10 skipped, 1 xfailed, 1 warning |
-| Unit suite | `pytest -m unit -q` | 473 passed |
+| Backend tests, default run | `.venv/bin/python -m pytest -q -rsxX` | 585 passed, 10 skipped, 1 xfailed, 1 warning (about 9 s) |
+| Backend tests with a real-looking environment exported | `SUPABASE_URL=… SUPABASE_ANON_KEY=… SUPABASE_JWKS=… pytest -q` | 585 passed, 10 skipped, 1 xfailed, 1 warning |
+| Unit suite | `pytest -m unit -q` | 474 passed |
 | API authorization suite | `pytest -m api_authz -q` | 87 passed |
 | Database and row level security suite | `pytest -m db_rls -q -rsxX` | 24 passed, 1 xfailed (about 4 s) |
 | Policies switched off after the migrations (a one-off check that the tests can fail) | `pytest tests/db_rls/test_rls_policies.py -q` with a plugin that disables row level security | 11 of the 19 tests in the file failed, as expected |
 | Hosted Supabase suite | `pytest -m hosted -q -rs` | 10 skipped: no project configured |
 | Frontend install | `npm ci --no-audit --no-fund` | exit 0, 186 packages added |
 | Frontend lint | `npm run lint` | exit 0 |
+| Frontend type-check | `npm run typecheck` | exit 0 |
 | Frontend build | `npm run build` | exit 0 (Vite 8.3.4; `index` 250.71 kB, `Workspace` 291.97 kB) |
 | Frontend app info | `npm run check:app-info` | exit 0 |
 | Python dependency audit | `pip-audit -r requirements.txt` and `pip-audit -r requirements-dev.txt` | No known vulnerabilities found; 3 findings in 2 packages before the move to PyJWT (see [SECURITY.md](SECURITY.md#known-security-limitations)) |
@@ -262,7 +278,6 @@ The 10 skipped cases are the hosted suite. The xfailed case is the cross-owner p
 | PostgREST is not exercised locally | `tests/db_rls` runs the policies on PostgreSQL with the test stub for `auth.uid()` and `auth.role()`. The stub reads the claims the way Supabase's functions do; it is not Supabase's own code |
 | No frontend tests | No test runner, no test file and no `test` script in `frontend/package.json` |
 | No coverage measurement | No coverage tool, configuration or report |
-| No continuous integration | No workflow runs the backend tests or the frontend checks on push |
 | Verification scripts are missing | `oauth-check.mjs`, `functional-check.mjs`, `redesign-shots.mjs`, `limits_check.py` and `real_scan_check.py` are cited with results but are not tracked |
 | End-to-end script not run | `scripts/supabase_e2e_test.py` has not been run against the live project |
 | Live services not exercised | Sign-in, Google sign-in, email delivery, the hosted API and the AI provider have not been exercised by any test in this repository |
@@ -285,7 +300,6 @@ None of the following is implemented.
 | Priority | Recommendation |
 | --- | --- |
 | High | Run the hosted suite against a disposable Supabase project and record the result |
-| High | Add a GitHub Actions workflow for the backend tests and the frontend lint, type-check and build |
 | Medium | Add frontend tests, starting with the API client, the derived dashboard figures and the consent switches |
 | Medium | Add the verification scripts to `scripts/`, or remove their results from the documentation |
 | Medium | Run `scripts/supabase_e2e_test.py` against the live project with two test accounts |
