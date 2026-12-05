@@ -11,6 +11,7 @@ import hmac
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import jwt
@@ -556,6 +557,32 @@ def test_unknown_key_id_triggers_one_more_fetch(monkeypatch, signing_key, other_
     monkeypatch.setattr(token_verification.httpx, "get", fake_get)
 
     # A signing key that was promoted after the cache was filled.
+    payload = verify_supabase_jwt(es256_token(other_signing_key, kid="promoted-key"))
+
+    assert payload["sub"] == "user-123"
+    assert responses == []
+
+
+def test_the_first_refresh_is_allowed_on_a_machine_that_has_just_started(
+    monkeypatch, signing_key, other_signing_key
+):
+    monkeypatch.delenv("SUPABASE_JWKS", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    # time.monotonic() counts from the machine's start, so a process can run
+    # within the first minute of it. A key id it does not know must still
+    # trigger one more fetch there.
+    monkeypatch.setattr(token_verification, "time", SimpleNamespace(monotonic=lambda: 5.0))
+    token_verification.reset_cache()
+    responses = [
+        {"keys": [public_jwk(signing_key)]},
+        {"keys": [public_jwk(signing_key), public_jwk(other_signing_key, kid="promoted-key")]},
+    ]
+
+    def fake_get(url, timeout=None):
+        return _jwks_response(url, responses.pop(0))
+
+    monkeypatch.setattr(token_verification.httpx, "get", fake_get)
+
     payload = verify_supabase_jwt(es256_token(other_signing_key, kid="promoted-key"))
 
     assert payload["sub"] == "user-123"

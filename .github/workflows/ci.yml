@@ -37,37 +37,7 @@ jobs:
       # requirements-dev.txt brings pgserver, which starts the temporary
       # PostgreSQL server that tests/db_rls uses. The hosted suite skips.
       - name: Run the tests
-        run: |
-          set +e
-          python -VV > pytest-env.txt 2>&1
-          python -m pip freeze >> pytest-env.txt 2>&1
-          failed=0
-          for marker in unit api_authz db_rls hosted; do
-            python -m pytest -m "$marker" -q --tb=line -rfE > "pytest-$marker.txt" 2>&1 || failed=1
-          done
-          python - <<'PY'
-          import pathlib
-
-          def esc(text):
-              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-          def lines(name):
-              path = pathlib.Path(name)
-              return path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []
-
-          def emit(title, text):
-              print("::error title=" + title + "::" + esc(text))
-
-          emit("environment", " | ".join(lines("pytest-env.txt")))
-          failures = []
-          for marker in ("unit", "api_authz", "db_rls", "hosted"):
-              out = lines("pytest-%s.txt" % marker)
-              emit(marker, "\n".join(out[-15:]))
-              failures += [l for l in out if l.startswith(("FAILED ", "ERROR ")) or l.startswith("tests/")]
-          for line in failures[:5]:
-              emit("failure", line)
-          PY
-          exit "$failed"
+        run: python -m pytest -q -rsxX
 
   frontend:
     name: Frontend checks

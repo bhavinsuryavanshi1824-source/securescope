@@ -60,7 +60,11 @@ class SigningKeysUnavailable(TokenError):
 
 _cache: Optional[Dict[str, Any]] = None
 _cached_at = 0.0
-_last_refresh_attempt = 0.0
+# When the key set was last fetched again for a key id it did not hold.
+# "Never" is minus infinity: time.monotonic() counts from the machine's
+# start, so 0.0 would read as "a moment ago" on a machine that has just
+# started, and the first refresh would be held back for a minute.
+_last_refresh_attempt = float("-inf")
 
 # Only one request fetches the key set at a time. The others wait for it and
 # then use the result, so a cold start or a signing key that was promoted
@@ -73,7 +77,7 @@ def reset_cache() -> None:
     global _cache, _cached_at, _last_refresh_attempt
     _cache = None
     _cached_at = 0.0
-    _last_refresh_attempt = 0.0
+    _last_refresh_attempt = float("-inf")
 
 
 def _fetch_jwks() -> Dict[str, Any]:
