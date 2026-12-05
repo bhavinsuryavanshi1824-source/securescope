@@ -70,7 +70,7 @@ The browser talks to one origin. Vercel serves the static build and forwards `/a
 | Data access | `httpx` against Supabase PostgREST | The caller's JWT is forwarded; the service-role key is not used for user data. |
 | Database | Supabase PostgreSQL 17 | Three tables: `scans`, `jobs`, `projects`. |
 | Authentication | Supabase Auth (JWT) | Tokens verified against the project's published signing keys. |
-| Token library | `python-jose` | Explicit algorithm allow-list; see [docs/SECURITY.md](docs/SECURITY.md). |
+| Token library | `python-jose` | Explicit algorithm allow-list; a token is checked only against keys that match its algorithm; see [docs/SECURITY.md](docs/SECURITY.md). |
 | Scanning | Nmap | `nmap -sT -T3 --top-ports 100 -oX -`, 90-second timeout. |
 | Reports | Python `csv` module, ReportLab | Formula-prefix neutralisation in CSV; markup escaping in PDF. |
 | AI provider | Any OpenAI-compatible `/chat/completions` endpoint | Groq (hosted) or Ollama (local). |

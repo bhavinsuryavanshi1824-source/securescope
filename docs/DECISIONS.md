@@ -248,7 +248,7 @@ Each entry has the same shape:
 
 ## 14. python-jose with an explicit algorithm allow-list
 
-**Evidence.** `requirements.txt` pins `python-jose==3.5.0`; `backend/app/token_verification.py` (`_ALGORITHMS_BY_KEY_TYPE`, `allowed_algorithms`).
+**Evidence.** `requirements.txt` pins `python-jose==3.5.0`; `backend/app/token_verification.py` (`_ALGORITHMS_BY_KEY_TYPE`, `allowed_algorithms`, `keys_for_algorithm`).
 
 **Recorded reason.** "The algorithms each JWK key type may be used with. A token's algorithm has to match the type of the key that verifies it, which is what stops a token signed with some other algorithm from being accepted."
 
@@ -256,10 +256,11 @@ Each entry has the same shape:
 
 | Gives | Costs |
 | --- | --- |
-| The library is small and its behaviour is covered by 31 offline tests (`tests/unit/test_token_verification.py` and `tests/unit/test_jwt_verification.py`) | The pinned version has an unpatched Critical advisory about algorithm confusion when algorithms are not restricted |
-| The allow-list is derived from the key set, so a project that signs with ES256 accepts only ES256 | The mitigation depends on the project continuing to sign with an asymmetric key; an `oct` key in the set would allow HS256 |
+| The library is small and its behaviour is covered by 36 offline test functions (`tests/unit/test_token_verification.py` and `tests/unit/test_jwt_verification.py`) | The pinned version has an unpatched Critical advisory about algorithm confusion when algorithms are not restricted |
+| The allow-list is derived from the key set, so a project that signs with ES256 accepts only ES256 | The mitigation is in this application's code, not in the library: an `oct` key in the set allows HS256 for tokens signed with that key's secret |
+| Since 2026-12-05 a token is given only to the keys whose type and `alg` allow its algorithm, so the library never sees a key of the wrong type | A key that names an `alg` its type cannot verify is ignored |
 
-**Limits today.** The audit recommends planning a migration to a maintained library. The audience check also accepts the anon key, which no issued token uses.
+**Limits today.** `pip-audit` on 2026-12-05 reports PYSEC-2026-4298 for `python-jose 3.5.0` and PYSEC-2026-1325 for `ecdsa 0.19.2`, both without a fix version. The audit recommends migrating to a maintained library; that has not been done. The audience check also accepts the anon key, which no issued token uses.
 
 ## 15. Direct dependencies pinned, transitive dependencies not
 

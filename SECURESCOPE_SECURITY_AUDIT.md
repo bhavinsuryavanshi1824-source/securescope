@@ -10,6 +10,8 @@
 | **Findings** | 0 Critical · 1 High (conditional, unverified) · 8 Medium · 17 Low · 9 Informational |
 | **Checks** | 123 recorded: 69 PASS · 5 PARTIAL · 29 FAIL · 9 BLOCKED · 3 NOT TESTED · 1 NOT VERIFIED · 5 informational · 2 not applicable |
 
+**Update, 2026-12-05, after this audit.** `tests/test_supabase_rls.py` has been removed and replaced by the suites in `docs/TESTING.md`, and `tests/test_jwt_verification.py` is now `tests/unit/test_jwt_verification.py`. The findings below are the audit's record as written and are not restated; `docs/SECURITY.md` carries their current status.
+
 ---
 
 ## 1. Executive summary

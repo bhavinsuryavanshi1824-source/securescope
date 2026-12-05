@@ -1,6 +1,6 @@
 # Security
 
-This document describes the security controls that exist in the code on the branch `arena/phase2-engineering-quality`, and the limits of what has been verified. It separates three things:
+This document describes the security controls that exist in the code on the branch `arena/e57bb86c-securescope`, and the limits of what has been verified. It separates three things:
 
 - **Implemented:** a control that is in the repository or in the live configuration.
 - **Not verified:** a control that exists but has not been exercised against a live service.
@@ -84,7 +84,7 @@ The full audit, with 123 recorded checks and 35 findings, is [SECURESCOPE_SECURI
 | Check | Rule |
 | --- | --- |
 | Signature | Verified with the project's JWK set |
-| Algorithm | Must be one the key type allows: `EC` keys allow ES256, `RSA` keys allow RS256, `oct` keys allow HS256. A token whose algorithm does not match the key it names is refused |
+| Algorithm | Must be one the key type allows: `EC` keys allow ES256, `RSA` keys allow RS256, `oct` keys allow HS256. A token is checked only against the keys of the set whose type and `alg` allow its algorithm, and is refused when the set has no such key |
 | Issuer | `{SUPABASE_URL}/auth/v1` |
 | Audience | `authenticated`, or the configured anon key |
 | Expiry | Required |
@@ -92,7 +92,7 @@ The full audit, with 123 recorded checks and 35 findings, is [SECURESCOPE_SECURI
 
 - The JWK set is cached for one hour. A token that names an unknown key triggers one more fetch, at most once a minute, to cover key rotation.
 - A key set that cannot be loaded, or that contains no supported key, produces `503 Authentication is temporarily unavailable.` The frontend does not sign the user out on a `503`.
-- `python-jose 3.5.0` has an unpatched advisory about algorithm confusion when algorithms are not restricted. The explicit allow-list above is the mitigation; see [Known security limitations](#known-security-limitations).
+- `python-jose 3.5.0` has an unpatched advisory about algorithm confusion when algorithms are not restricted (PYSEC-2026-4298, CVE-2026-85394). The allow-list above is the mitigation, and since 2026-12-05 the library is never handed a key of the wrong type. Replacing the library is still planned; see [Known security limitations](#known-security-limitations).
 
 ### Account-level settings
 
@@ -279,8 +279,8 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 
 | ID | Severity | Limitation | Status |
 | --- | --- | --- | --- |
-| F-01 | High (conditional) | Transitive Python dependencies are not pinned, and three of them have Critical advisories in versions the running image may contain. The image could not be inspected | Open. `certifi` is in the TLS trust path of every backend call |
-| F-02 | Medium | `python-jose 3.5.0` has an unpatched Critical advisory. Mitigated by the algorithm allow-list; the project signs with ES256 | Open |
+| F-01 | High (conditional) | Transitive Python dependencies are not pinned, and three of them have Critical advisories in versions the running image may contain. The image could not be inspected | Open. `certifi` is in the TLS trust path of every backend call. A fresh `pip-audit` of the pinned `requirements.txt` on 2026-12-05 found no advisory outside the JWT stack (F-02); the running image was not inspected |
+| F-02 | Medium | `python-jose 3.5.0` has an unpatched Critical advisory. Mitigated by the algorithm allow-list; the project signs with ES256 | Open. `pip-audit` on 2026-12-05 reports PYSEC-2026-4298 (CVE-2026-85394) for `python-jose 3.5.0` and PYSEC-2026-1325 (CVE-2024-23342) for `ecdsa 0.19.2`, both without a fix version; the `ecdsa` advisory is a timing attack on signing, and the backend only verifies signatures. The verifier now also gives a token only to the keys that match its algorithm. The library has not been replaced |
 | F-03 to F-06 | Medium | Weak password policy, no CAPTCHA, no MFA, no re-authentication for a password change | Open |
 | F-07 | Medium | No Content-Security-Policy while session tokens are in `localStorage` | Open |
 | F-08 | Medium | Rate limiting covers scan creation and Leon chat only, and is per process | Open |
@@ -307,6 +307,8 @@ The identifiers are the audit's. "Status" says whether the item is still open.
 | Control | How it was checked | Date | Status |
 | --- | --- | --- | --- |
 | Token verification | Offline tests with a test signing key; source review | 2026-12-04 | Implemented |
+| Token algorithm confusion | `tests/unit/test_token_verification.py`: HS256 tokens signed with the EC public key in PEM, DER, JWK and raw form, against a set with only the EC key and a set that also holds an `oct` key | 2026-12-05 | Refused |
+| Dependency advisories | `pip-audit -r requirements.txt`; `npm audit` in `frontend/` | 2026-12-05 | Python: 3 findings in 2 packages, all in the JWT stack (F-02). Frontend: none after the lockfile update |
 | API ownership checks | `tests/api_authz`: two users on every data route, with the stand-in's row level security on and off | 2026-12-05 | Implemented |
 | Authentication of every protected route | `tests/api_authz/test_authentication.py` | 2026-12-05 | Implemented |
 | Row level security policies | Read from the live database | 2026-12-05 | Present |
