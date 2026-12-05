@@ -138,6 +138,32 @@ def _has_key(jwks: Dict[str, Any], kid: str) -> bool:
     )
 
 
+def keys_for_algorithm(jwks: Dict[str, Any], algorithm: Any) -> Dict[str, Any]:
+    """Return the keys of ``jwks`` that may verify a token signed with ``algorithm``.
+
+    A key verifies only the algorithms its type allows: an ``oct`` key
+    verifies HMAC, an ``EC`` or ``RSA`` key verifies its signature
+    algorithms, and a key that names an ``alg`` verifies only that one. The
+    token is checked against these keys alone, so it is never handed to a key
+    of another type, whatever the JOSE library would do with it.
+    """
+    if not isinstance(algorithm, str) or algorithm not in _SUPPORTED_ALGORITHMS:
+        return {"keys": []}
+    key_types = {
+        key_type
+        for key_type, algorithms in _ALGORITHMS_BY_KEY_TYPE.items()
+        if algorithm in algorithms
+    }
+    keys = [
+        key
+        for key in jwks.get('keys', [])
+        if isinstance(key, dict)
+        and key.get('kty') in key_types
+        and key.get('alg', algorithm) == algorithm
+    ]
+    return {"keys": keys}
+
+
 def _token_kid(token: str) -> Optional[str]:
     """Return the key id a token names, without verifying the token."""
     try:
@@ -172,8 +198,7 @@ def _decode(
     audiences: set,
 ) -> Dict[str, Any]:
     """Verify one token against one key set and return its claims."""
-    algorithms = allowed_algorithms(jwks)
-    if not algorithms:
+    if not allowed_algorithms(jwks):
         # For example a project that still signs with a shared secret: its
         # JWKS holds no key this application can verify with.
         raise SigningKeysUnavailable(
@@ -181,10 +206,23 @@ def _decode(
         )
 
     try:
+        algorithm = jose_jwt.get_unverified_header(token).get('alg')
+    except (JOSEError, ValueError, TypeError) as exc:
+        raise TokenError('The access token is not valid.') from exc
+
+    # Only the keys that can verify this algorithm are offered to the JOSE
+    # library, and only that algorithm is allowed. A token whose algorithm
+    # the key set has no key for, such as HS256 next to an EC key, is
+    # refused here instead of being handed to a key of the wrong type.
+    keys = keys_for_algorithm(jwks, algorithm)
+    if not keys['keys']:
+        raise TokenError('The access token is not valid.')
+
+    try:
         payload = jose_jwt.decode(
             token,
-            jwks,
-            algorithms=algorithms,
+            keys,
+            algorithms=[algorithm],
             options={
                 # The audience is checked below, because a token may carry
                 # more than one audience.

@@ -27,6 +27,7 @@ from backend.app.token_verification import (
     TokenError,
     allowed_algorithms,
     get_jwks,
+    keys_for_algorithm,
     verify_access_token,
 )
 
@@ -208,18 +209,26 @@ def test_token_not_signed_by_the_real_project_key_is_rejected(real_project, othe
     assert "Signature verification failed" in str(excinfo.value.__cause__)
 
 
-@pytest.mark.parametrize("secret_of", ["pem", "jwk", "coordinates"])
-def test_real_project_key_set_rejects_hs256_confusion(real_project, secret_of):
-    jwk_dict = REAL_PROJECT_JWKS["keys"][0]
+def public_key_as_hmac_secret(jwk_dict, form):
+    """The public key of ``jwk_dict`` in a form an HMAC secret could be."""
     key = jwk.construct(jwk_dict, "ES256")
-    secret = {
+    return {
         "pem": key.to_pem(),
+        # A DER public key without PEM armor is the form python-jose accepts
+        # as an HMAC secret (CVE-2026-85394).
+        "der": ecdsa.VerifyingKey.from_pem(key.to_pem()).to_der(),
         "jwk": json.dumps(jwk_dict).encode(),
         "coordinates": (
             base64.urlsafe_b64decode(jwk_dict["x"] + "==")
             + base64.urlsafe_b64decode(jwk_dict["y"] + "==")
         ),
-    }[secret_of]
+    }[form]
+
+
+@pytest.mark.parametrize("secret_of", ["pem", "der", "jwk", "coordinates"])
+def test_real_project_key_set_rejects_hs256_confusion(real_project, secret_of):
+    jwk_dict = REAL_PROJECT_JWKS["keys"][0]
+    secret = public_key_as_hmac_secret(jwk_dict, secret_of)
     token = hs256_token(secret, kid=REAL_KID, iss=REAL_ISSUER)
 
     with pytest.raises(TokenError):
@@ -234,6 +243,86 @@ def test_real_project_key_set_rejects_an_unsigned_token(real_project):
     response = client.get("/scans/", headers=_auth(unsigned_token(kid=REAL_KID, iss=REAL_ISSUER)))
 
     assert response.status_code == 401
+
+
+# ---------- A key set with more than one key type ----------
+
+
+OCT_KID = "test-oct-key"
+OCT_SECRET = b"a-shared-secret"
+
+
+@pytest.fixture
+def mixed_project(monkeypatch, signing_key):
+    """A project whose key set holds an ES256 key and an HS256 key."""
+    oct_key = {"kty": "oct", "k": _b64(OCT_SECRET), "alg": "HS256", "kid": OCT_KID}
+    jwks = {"keys": [public_jwk(signing_key), oct_key]}
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps(jwks))
+    token_verification.reset_cache()
+    return jwks
+
+
+def test_keys_for_algorithm_selects_by_key_type_and_alg():
+    jwks = {
+        "keys": [
+            {"kty": "EC", "kid": "ec"},
+            {"kty": "oct", "kid": "oct"},
+            {"kty": "oct", "kid": "oct-for-es256", "alg": "ES256"},
+            "not a key",
+        ]
+    }
+
+    # The oct key that names ES256 is not offered either: its type cannot
+    # verify that algorithm, whatever its ``alg`` says.
+    assert [key["kid"] for key in keys_for_algorithm(jwks, "ES256")["keys"]] == ["ec"]
+    assert [key["kid"] for key in keys_for_algorithm(jwks, "HS256")["keys"]] == ["oct"]
+    assert keys_for_algorithm(jwks, "none")["keys"] == []
+    assert keys_for_algorithm(jwks, None)["keys"] == []
+    assert keys_for_algorithm(jwks, "RS256")["keys"] == []
+
+
+def test_each_key_in_a_mixed_set_verifies_its_own_tokens(mixed_project, signing_key):
+    tokens = [es256_token(signing_key), hs256_token(OCT_SECRET, kid=OCT_KID)]
+
+    for token in tokens:
+        assert verify_supabase_jwt(token)["sub"] == "user-123"
+        claims = verify_access_token(token, supabase_url=PROJECT_URL, anon_key=ANON_KEY)
+        assert claims["sub"] == "user-123"
+
+
+@pytest.mark.parametrize("secret_of", ["pem", "der", "jwk", "coordinates"])
+@pytest.mark.parametrize("kid", [KID, OCT_KID, None])
+def test_a_mixed_key_set_rejects_hmac_signed_with_the_public_key(
+    mixed_project, signing_key, secret_of, kid
+):
+    secret = public_key_as_hmac_secret(public_jwk(signing_key), secret_of)
+
+    with pytest.raises(TokenError):
+        verify_supabase_jwt(hs256_token(secret, kid=kid))
+
+
+def test_a_token_of_an_algorithm_the_key_set_has_no_key_for_is_rejected(monkeypatch, signing_key):
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"keys": [public_jwk(signing_key)]}))
+    token_verification.reset_cache()
+
+    with pytest.raises(TokenError):
+        verify_supabase_jwt(hs256_token(OCT_SECRET, kid=OCT_KID))
+
+
+def test_a_key_that_names_another_algorithm_is_not_used(monkeypatch):
+    # An oct key whose ``alg`` says ES256 cannot verify an HS256 token.
+    oct_key = {"kty": "oct", "k": _b64(OCT_SECRET), "alg": "ES256", "kid": OCT_KID}
+    monkeypatch.setenv("SUPABASE_URL", PROJECT_URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", ANON_KEY)
+    monkeypatch.setenv("SUPABASE_JWKS", json.dumps({"keys": [oct_key]}))
+    token_verification.reset_cache()
+
+    with pytest.raises(TokenError):
+        verify_supabase_jwt(hs256_token(OCT_SECRET, kid=OCT_KID))
 
 
 # ---------- ES256 tokens through the API ----------
@@ -319,7 +408,8 @@ def test_confused_algorithm_is_rejected_not_crashed(es256_project):
     public_pem = jwk.construct(es256_project.to_pem().decode(), "ES256").public_key().to_pem()
     token = hs256_token(public_pem)
 
-    # python-jose raises a JWKError for this token, which is not a JWTError.
+    # The key set holds no key for HS256, so the token is refused before
+    # python-jose is handed a key of the wrong type.
     response = client.get("/scans/", headers=_auth(token))
 
     assert response.status_code == 401
