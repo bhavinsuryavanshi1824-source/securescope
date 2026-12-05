@@ -29,10 +29,7 @@ def test_scan_summary_counts_findings():
     assert result["total_findings"] == 2
 
 
-
-from unittest.mock import patch, MagicMock
-
-import pytest
+from unittest.mock import MagicMock, patch
 
 from backend.scanner.scanner import run_nmap_scan
 

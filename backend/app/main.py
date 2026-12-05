@@ -23,7 +23,7 @@ app = FastAPI(
         "AI-Assisted Network Vulnerability Assessment "
         "and Security Reporting System"
     ),
-    version="1.0.0",
+    version="1.6.0",  # the value in the VERSION file; test_main.py checks it
 )
 
 # Include authentication routes

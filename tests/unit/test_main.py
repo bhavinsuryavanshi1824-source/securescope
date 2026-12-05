@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
@@ -20,6 +22,12 @@ def test_health_endpoint():
 
     assert response.status_code == 200
     assert response.json() == {"status": "healthy"}
+
+
+def test_api_version_matches_the_version_file():
+    version_file = Path(__file__).resolve().parents[2] / "VERSION"
+
+    assert app.version == version_file.read_text(encoding="utf-8").strip()
 
 
 def _iter_routes(routes):
